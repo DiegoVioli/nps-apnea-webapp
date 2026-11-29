@@ -37,6 +37,7 @@ from anagrafica.views import (
     richiedi_iscrizione_attivita,
     richiedi_iscrizione_corso,
     richiedi_iscrizione_gara,
+    saldi_da_incassare,
     sottoscrivi_abbonamento,
 )
 from anagrafica.forms import SocioLoginForm
@@ -93,6 +94,11 @@ urlpatterns = [
         'staff/certificati/',
         pagina_staff_certificati,
         name='pagina_staff_certificati',
+    ),
+    path(
+        'staff/saldi-da-incassare/',
+        saldi_da_incassare,
+        name='saldi_da_incassare',
     ),
     path(
         'staff/certificati/<int:socio_id>/modifica/',

@@ -1,9 +1,168 @@
 # in anagrafica/models.py
 
 from datetime import date
+from decimal import Decimal
 from django.db import models
 from django.contrib.auth.models import User
 from django.utils import timezone
+from django.core.exceptions import ValidationError
+
+
+def _format_importo_pagamento(importo):
+    return f"{importo:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+class RiepilogoPagamentiMixin(models.Model):
+    quota_riferimento_attr = None
+
+    sconto_importo = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        verbose_name="Sconto fisso (€)",
+    )
+    sconto_percentuale = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        verbose_name="Sconto (%)",
+    )
+    nota_sconto = models.CharField(
+        max_length=200,
+        blank=True,
+        verbose_name="Nota / Motivo sconto",
+    )
+
+    class Meta:
+        abstract = True
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.sconto_importo is not None and self.sconto_importo < 0:
+            errors["sconto_importo"] = "Lo sconto fisso non può essere negativo."
+        if self.sconto_percentuale is not None and not (
+            Decimal("0.00") <= self.sconto_percentuale <= Decimal("100.00")
+        ):
+            errors["sconto_percentuale"] = (
+                "Lo sconto percentuale deve essere compreso tra 0 e 100."
+            )
+        if (
+            self.sconto_importo is not None
+            and self.sconto_importo > 0
+            and self.sconto_percentuale is not None
+            and self.sconto_percentuale > 0
+        ):
+            errors["__all__"] = (
+                "Imposta uno sconto fisso oppure percentuale, non entrambi."
+            )
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+    def _pagamenti_collegati(self):
+        cache = getattr(self, "_prefetched_objects_cache", {})
+        if "pagamenti" in cache:
+            return cache["pagamenti"]
+        return self.pagamenti.all()
+
+    @property
+    def totale_versato(self):
+        pagamenti = self._pagamenti_collegati()
+        versamenti = sum(
+            (
+                pagamento.importo
+                for pagamento in pagamenti
+                if pagamento.tipo_movimento != "RIMBORSO"
+            ),
+            Decimal("0.00"),
+        )
+        rimborsi = sum(
+            (
+                pagamento.importo
+                for pagamento in pagamenti
+                if pagamento.tipo_movimento == "RIMBORSO"
+            ),
+            Decimal("0.00"),
+        )
+        return versamenti - rimborsi
+
+    @property
+    def caparra_versata(self):
+        pagamenti = self._pagamenti_collegati()
+        caparre = sum(
+            (
+                pagamento.importo
+                for pagamento in pagamenti
+                if pagamento.tipo_movimento == "CAPARRA"
+            ),
+            Decimal("0.00"),
+        )
+        rimborsi = sum(
+            (
+                pagamento.importo
+                for pagamento in pagamenti
+                if pagamento.tipo_movimento == "RIMBORSO"
+            ),
+            Decimal("0.00"),
+        )
+        return max(caparre - rimborsi, Decimal("0.00"))
+
+    @property
+    def quota_dovuta(self):
+        return max(
+            self.quota_listino - self.importo_sconto,
+            Decimal("0.00"),
+        )
+
+    @property
+    def quota_listino(self):
+        if not self.quota_riferimento_attr:
+            return Decimal("0.00")
+        quota = getattr(self, self.quota_riferimento_attr, None)
+        if quota is None:
+            return Decimal("0.00")
+        prezzo = quota.prezzo
+        if prezzo is None:
+            return Decimal("0.00")
+        return Decimal(str(prezzo))
+
+    @property
+    def importo_sconto(self):
+        if self.sconto_importo and self.sconto_importo > 0:
+            return min(self.sconto_importo, self.quota_listino)
+        if self.sconto_percentuale and self.sconto_percentuale > 0:
+            sconto = (
+                self.quota_listino
+                * self.sconto_percentuale
+                / Decimal("100")
+            ).quantize(Decimal("0.01"))
+            return min(sconto, self.quota_listino)
+        return Decimal("0.00")
+
+    @property
+    def residuo_da_pagare(self):
+        return max(self.quota_dovuta - self.totale_versato, Decimal("0.00"))
+
+    @property
+    def stato_pagamento_label(self):
+        dovuto = self.quota_dovuta
+        if dovuto <= 0:
+            return "Quota non prevista / € 0,00"
+        residuo = self.residuo_da_pagare
+        if residuo == 0:
+            return "Saldato"
+        residuo_formattato = _format_importo_pagamento(residuo)
+        if self.totale_versato > 0:
+            versato_formattato = _format_importo_pagamento(self.totale_versato)
+            return (
+                f"Versato € {versato_formattato} · "
+                f"Residuo € {residuo_formattato}"
+            )
+        return f"Da versare € {residuo_formattato}"
 
 # DEFINIZIONE 1: SOCIO
 class Socio(models.Model):
@@ -252,7 +411,9 @@ class StagioneAbbonamento(models.Model):
         verbose_name_plural = "Offerte Abbonamenti Stagionali"
 
 
-class IscrizioneAbbonamento(models.Model):
+class IscrizioneAbbonamento(RiepilogoPagamentiMixin, models.Model):
+    quota_riferimento_attr = "abbonamento"
+
     STATI = (
         ("ATTIVA", "Attiva"),
         ("ANNULLATA", "Annullata"),
@@ -369,7 +530,9 @@ class EdizioneCorso(models.Model):
         verbose_name_plural = "Edizioni dei Corsi"
 
 
-class IscrizioneCorso(models.Model):
+class IscrizioneCorso(RiepilogoPagamentiMixin, models.Model):
+    quota_riferimento_attr = "edizione"
+
     STATI = (
         ("ATTIVA", "Attiva"),
         ("ANNULLATA", "Annullata"),
@@ -471,7 +634,9 @@ class Attivita(models.Model):
         return self.nome
 
 
-class IscrizioneAttivita(models.Model):
+class IscrizioneAttivita(RiepilogoPagamentiMixin, models.Model):
+    quota_riferimento_attr = "attivita"
+
     STATI = (
         ("ATTIVA", "Attiva"),
         ("ANNULLATA", "Annullata"),
@@ -616,7 +781,9 @@ class Gara(models.Model):
         return self.nome
 
 
-class IscrizioneGara(models.Model):
+class IscrizioneGara(RiepilogoPagamentiMixin, models.Model):
+    quota_riferimento_attr = "gara"
+
     STATI = (
         ("IN_ATTESA", "In attesa di conferma"),
         ("ISCRITTO", "Iscritto"),
@@ -801,3 +968,134 @@ class RisultatoGara(models.Model):
             errori["tempo"] = "Il tempo non può essere negativo."
         if errori:
             raise ValidationError(errori)
+
+
+class Pagamento(models.Model):
+    CAUSALE_CHOICES = (
+        ("QUOTA_SOCIALE", "Quota sociale"),
+        ("ABBONAMENTO", "Abbonamento"),
+        ("CORSO", "Corso"),
+        ("ATTIVITA", "Attività"),
+        ("GARA", "Gara"),
+        ("ALTRO", "Altro"),
+    )
+    TIPO_MOVIMENTO_CHOICES = (
+        ("CAPARRA", "Caparra"),
+        ("ACCONTO", "Acconto"),
+        ("SALDO", "Saldo"),
+        ("UNICO", "Unico"),
+        ("RIMBORSO", "Rimborso"),
+    )
+    METODO_CHOICES = (
+        ("BONIFICO", "Bonifico"),
+        ("SATISPAY", "Satispay"),
+        ("CONTANTI", "Contanti"),
+        ("POS", "POS"),
+    )
+    ISCRIZIONI_CAUSALI = (
+        ("iscrizione_abbonamento", "ABBONAMENTO"),
+        ("iscrizione_corso", "CORSO"),
+        ("iscrizione_attivita", "ATTIVITA"),
+        ("iscrizione_gara", "GARA"),
+    )
+
+    socio = models.ForeignKey(
+        Socio,
+        on_delete=models.CASCADE,
+        related_name="pagamenti",
+    )
+    causale = models.CharField(max_length=20, choices=CAUSALE_CHOICES)
+    tipo_movimento = models.CharField(
+        max_length=20,
+        choices=TIPO_MOVIMENTO_CHOICES,
+        default="UNICO",
+    )
+    importo = models.DecimalField(max_digits=8, decimal_places=2)
+    metodo = models.CharField(
+        max_length=20,
+        choices=METODO_CHOICES,
+        default="BONIFICO",
+    )
+    data_pagamento = models.DateField(default=timezone.localdate)
+    riferimento = models.CharField(max_length=120, blank=True)
+    iscrizione_abbonamento = models.ForeignKey(
+        IscrizioneAbbonamento,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pagamenti",
+    )
+    iscrizione_corso = models.ForeignKey(
+        IscrizioneCorso,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pagamenti",
+    )
+    iscrizione_attivita = models.ForeignKey(
+        IscrizioneAttivita,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pagamenti",
+    )
+    iscrizione_gara = models.ForeignKey(
+        IscrizioneGara,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pagamenti",
+    )
+    registrato_da = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pagamenti_registrati",
+    )
+    creato_il = models.DateTimeField(auto_now_add=True)
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.importo is not None and self.importo <= 0:
+            errors["importo"] = "L'importo deve essere maggiore di zero."
+
+        iscrizioni = [
+            (field_name, causale)
+            for field_name, causale in self.ISCRIZIONI_CAUSALI
+            if getattr(self, f"{field_name}_id")
+        ]
+        if len(iscrizioni) > 1:
+            errors["__all__"] = "Collega il pagamento a una sola iscrizione."
+        elif iscrizioni:
+            field_name, causale_attesa = iscrizioni[0]
+            iscrizione = getattr(self, field_name)
+            if not self.socio_id:
+                self.socio_id = iscrizione.socio_id
+            elif self.socio_id != iscrizione.socio_id:
+                errors["socio"] = "Il socio deve corrispondere all'iscrizione."
+            if self.causale and self.causale != causale_attesa:
+                errors["causale"] = (
+                    "La causale non è coerente con il tipo di iscrizione."
+                )
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if not self.socio_id:
+            for field_name, _ in self.ISCRIZIONI_CAUSALI:
+                iscrizione_id = getattr(self, f"{field_name}_id")
+                if iscrizione_id:
+                    self.socio_id = getattr(self, field_name).socio_id
+                    break
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.get_causale_display()} - {self.socio} - € {self.importo}"
+
+    class Meta:
+        ordering = ("-data_pagamento", "-pk")
+        verbose_name = "Pagamento"
+        verbose_name_plural = "Pagamenti"

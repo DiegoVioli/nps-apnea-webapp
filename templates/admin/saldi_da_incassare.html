@@ -1,0 +1,51 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+    <div class="breadcrumbs">
+        <a href="{% url 'admin:index' %}">Home</a>
+        &rsaquo; Saldi da incassare
+    </div>
+{% endblock %}
+
+{% block content %}
+    <div id="content-main">
+        <div class="module">
+            <h2>Iscrizioni con residuo da pagare</h2>
+            <p>
+                <a class="button" href="?export=xlsx">Esporta in Excel</a>
+            </p>
+            {% if righe %}
+                <div class="results">
+                    <table id="result_list">
+                        <thead>
+                            <tr>
+                                <th scope="col">Socio</th>
+                                <th scope="col">Tipologia e attività</th>
+                                <th scope="col">Quota</th>
+                                <th scope="col">Versato</th>
+                                <th scope="col">Residuo</th>
+                                <th scope="col">Amministrazione</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for riga in righe %}
+                                <tr>
+                                    <td>{{ riga.socio }}</td>
+                                    <td>{{ riga.tipologia }}</td>
+                                    <td>€ {{ riga.quota }}</td>
+                                    <td>€ {{ riga.versato }}</td>
+                                    <td>€ {{ riga.residuo }}</td>
+                                    <td>
+                                        <a href="{{ riga.admin_url }}">Apri iscrizione</a>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p>Non risultano iscrizioni attive con importi da incassare.</p>
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}

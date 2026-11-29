@@ -219,6 +219,40 @@
             align-items: start;
         }
 
+        .payment-details { margin: 7px 0; font-size: 13px; }
+        .payment-details summary {
+            width: fit-content;
+            color: var(--teal-dark);
+            cursor: pointer;
+            font-weight: 700;
+        }
+        .payment-details-content {
+            margin-top: 7px;
+            padding: 8px 10px;
+            background: #f7fafb;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+        }
+        .payment-details-content p { margin: 3px 0; }
+        .payment-history {
+            margin-top: 22px;
+            padding: 20px;
+            overflow-x: auto;
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            box-shadow: var(--shadow);
+        }
+        .payment-history h2 { margin: 0 0 12px; font-size: 19px; }
+        .payment-history table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .payment-history th, .payment-history td {
+            padding: 9px 10px;
+            border-bottom: 1px solid var(--line);
+            text-align: left;
+            white-space: nowrap;
+        }
+        .payment-history th { color: var(--muted); font-weight: 700; }
+
         .panel-available { order: 1; }
         .panel-courses { order: 2; }
         .panel-races, .panel-outings { order: 3; grid-column: 1 / -1; }
@@ -394,6 +428,7 @@
         {% if user.is_staff %}
             <div class="topbar-actions">
                 <a class="topbar-link" href="{% url 'pagina_staff_certificati' %}">Certificati soci</a>
+                <a class="topbar-link" href="{% url 'saldi_da_incassare' %}">Saldi da incassare</a>
                 <a class="topbar-link" href="{% url 'admin:index' %}">Amministrazione</a>
             </div>
         {% endif %}
@@ -497,7 +532,28 @@
                             Disiscrizione entro:
                             {{ abbonamento_attivo.termine_disiscrizione|date:"d/m/Y"|default:"Termine non configurato" }}
                         </p>
-                        <p>Entro questa data puoi annullare e chiedere il rimborso della caparra; dopo la scadenza non potrai più annullare e la caparra sarà persa.</p>
+                        {% if iscrizione_abbonamento_attiva and abbonamento_attivo.prezzo > 0 %}
+                            <p class="item-price">Quota dovuta: € {{ iscrizione_abbonamento_attiva.quota_dovuta }}</p>
+                            {% if iscrizione_abbonamento_attiva.importo_sconto > 0 %}
+                                <p>Sconto applicato: € {{ iscrizione_abbonamento_attiva.importo_sconto }} · quota di listino: € {{ iscrizione_abbonamento_attiva.quota_listino }}</p>
+                            {% endif %}
+                            <p>Stato pagamento: {{ iscrizione_abbonamento_attiva.stato_pagamento_label }}</p>
+                            {% if iscrizione_abbonamento_attiva.residuo_da_pagare > 0 %}
+                                <p>Causale suggerita: NPS-ABBONAMENTO{{ iscrizione_abbonamento_attiva.pk }}-{{ socio.user.last_name|upper }}</p>
+                                <details class="payment-details">
+                                    <summary>Coordinate per il pagamento</summary>
+                                    <div class="payment-details-content">
+                                        <p><strong>Intestatario:</strong> {{ pagamenti_intestatario|default:"Dati non configurati: contatta la segreteria" }}</p>
+                                        <p><strong>IBAN:</strong> {{ pagamenti_iban|default:"Dati non configurati: contatta la segreteria" }}</p>
+                                        {% if pagamenti_banca %}<p><strong>Banca:</strong> {{ pagamenti_banca }}</p>{% endif %}
+                                        <p>Indica la causale suggerita nel pagamento.</p>
+                                    </div>
+                                </details>
+                            {% endif %}
+                        {% endif %}
+                        {% if abbonamento_attivo.termine_disiscrizione and abbonamento_attivo.termine_disiscrizione|date:"Y-m-d" >= oggi|date:"Y-m-d" %}
+                            <p>Entro questa data puoi annullare e chiedere il rimborso della caparra; dopo la scadenza non potrai più annullare e la caparra sarà persa.</p>
+                        {% endif %}
                         {% if abbonamento_attivo.caparra %}
                             <p>Caparra: € {{ abbonamento_attivo.caparra }}</p>
                         {% endif %}
@@ -534,7 +590,9 @@
                                 Disiscrizione entro:
                                 {{ abbonamento.termine_disiscrizione|date:"d/m/Y"|default:"Termine non configurato" }}
                             </p>
-                            <p>Entro questa data puoi annullare e chiedere il rimborso della caparra; dopo la scadenza non potrai più annullare e la caparra sarà persa.</p>
+                            {% if abbonamento.termine_disiscrizione and abbonamento.termine_disiscrizione|date:"Y-m-d" >= oggi|date:"Y-m-d" %}
+                                <p>Entro questa data puoi annullare e chiedere il rimborso della caparra; dopo la scadenza non potrai più annullare e la caparra sarà persa.</p>
+                            {% endif %}
                             {% if abbonamento.caparra %}
                                 <p>Caparra: € {{ abbonamento.caparra }}</p>
                             {% endif %}
@@ -594,6 +652,24 @@
                                             {{ iscrizione.get_stato_display }}
                                         </span>
                                         {% if iscrizione.stato == "ATTIVA" %}
+                                            {% if edizione.prezzo > 0 %}
+                                                {% if iscrizione.importo_sconto > 0 %}
+                                                    <p>Sconto applicato: € {{ iscrizione.importo_sconto }} · quota ridotta: € {{ iscrizione.quota_dovuta }} (listino € {{ iscrizione.quota_listino }})</p>
+                                                {% endif %}
+                                                <p>Stato pagamento: {{ iscrizione.stato_pagamento_label }}</p>
+                                                {% if iscrizione.residuo_da_pagare > 0 %}
+                                                    <p>Causale suggerita: NPS-CORSO{{ iscrizione.pk }}-{{ socio.user.last_name|upper }}</p>
+                                                    <details class="payment-details">
+                                                        <summary>Coordinate per il pagamento</summary>
+                                                        <div class="payment-details-content">
+                                                            <p><strong>Intestatario:</strong> {{ pagamenti_intestatario|default:"Dati non configurati: contatta la segreteria" }}</p>
+                                                            <p><strong>IBAN:</strong> {{ pagamenti_iban|default:"Dati non configurati: contatta la segreteria" }}</p>
+                                                            {% if pagamenti_banca %}<p><strong>Banca:</strong> {{ pagamenti_banca }}</p>{% endif %}
+                                                            <p>Indica la causale suggerita nel pagamento.</p>
+                                                        </div>
+                                                    </details>
+                                                {% endif %}
+                                            {% endif %}
                                             {% if edizione.termine_disiscrizione and edizione.termine_disiscrizione|date:"Y-m-d" >= oggi|date:"Y-m-d" %}
                                                 <form action="{% url 'annulla_iscrizione' 'corso' iscrizione.pk %}" method="post">
                                                     {% csrf_token %}
@@ -664,6 +740,24 @@
                                     <span class="detail-badge {% if iscrizione.stato == 'ISCRITTO' %}badge-good{% else %}badge-warning{% endif %}">
                                         {{ iscrizione.get_stato_display }}
                                     </span>
+                                    {% if iscrizione.stato != "ANNULLATA" and gara.prezzo > 0 %}
+                                        {% if iscrizione.importo_sconto > 0 %}
+                                            <p>Sconto applicato: € {{ iscrizione.importo_sconto }} · quota ridotta: € {{ iscrizione.quota_dovuta }} (listino € {{ iscrizione.quota_listino }})</p>
+                                        {% endif %}
+                                        <p>Stato pagamento: {{ iscrizione.stato_pagamento_label }}</p>
+                                        {% if iscrizione.residuo_da_pagare > 0 %}
+                                            <p>Causale suggerita: NPS-GARA{{ iscrizione.pk }}-{{ socio.user.last_name|upper }}</p>
+                                            <details class="payment-details">
+                                                <summary>Coordinate per il pagamento</summary>
+                                                <div class="payment-details-content">
+                                                    <p><strong>Intestatario:</strong> {{ pagamenti_intestatario|default:"Dati non configurati: contatta la segreteria" }}</p>
+                                                    <p><strong>IBAN:</strong> {{ pagamenti_iban|default:"Dati non configurati: contatta la segreteria" }}</p>
+                                                    {% if pagamenti_banca %}<p><strong>Banca:</strong> {{ pagamenti_banca }}</p>{% endif %}
+                                                    <p>Indica la causale suggerita nel pagamento.</p>
+                                                </div>
+                                            </details>
+                                        {% endif %}
+                                    {% endif %}
                                     {% for dichiarazione in iscrizione.dichiarazioni.all %}
                                         <p>
                                             {{ dichiarazione.get_disciplina_display }}:
@@ -725,7 +819,7 @@
                             {% if attivita.descrizione %}<p>{{ attivita.descrizione }}</p>{% endif %}
                             <p>Iscrizioni entro: {{ attivita.termine_iscrizioni|date:"d/m/Y" }}</p>
                             <p>Disiscrizioni entro: {{ attivita.termine_disiscrizione|date:"d/m/Y" }}</p>
-                            {% if attivita.caparra and attivita.caparra > 0 %}
+                            {% if attivita.caparra and attivita.caparra > 0 and attivita.termine_disiscrizione and attivita.termine_disiscrizione|date:"Y-m-d" >= oggi|date:"Y-m-d" %}
                                 <p>Entro questa data puoi annullare e chiedere il rimborso della caparra; dopo la scadenza non potrai più annullare e la caparra sarà persa.</p>
                             {% endif %}
                             {% if attivita.prezzo %}<p class="item-price">Quota: € {{ attivita.prezzo }}</p>{% endif %}
@@ -736,6 +830,24 @@
                                         <span class="detail-badge {% if iscrizione.stato == 'ATTIVA' %}badge-good{% else %}badge-warning{% endif %}">
                                             {{ iscrizione.get_stato_display }}
                                         </span>
+                                        {% if iscrizione.stato == "ATTIVA" and attivita.prezzo > 0 %}
+                                            {% if iscrizione.importo_sconto > 0 %}
+                                                <p>Sconto applicato: € {{ iscrizione.importo_sconto }} · quota ridotta: € {{ iscrizione.quota_dovuta }} (listino € {{ iscrizione.quota_listino }})</p>
+                                            {% endif %}
+                                            <p>Stato pagamento: {{ iscrizione.stato_pagamento_label }}</p>
+                                            {% if iscrizione.residuo_da_pagare > 0 %}
+                                                <p>Causale suggerita: NPS-ATTIVITA{{ iscrizione.pk }}-{{ socio.user.last_name|upper }}</p>
+                                                <details class="payment-details">
+                                                    <summary>Coordinate per il pagamento</summary>
+                                                    <div class="payment-details-content">
+                                                        <p><strong>Intestatario:</strong> {{ pagamenti_intestatario|default:"Dati non configurati: contatta la segreteria" }}</p>
+                                                        <p><strong>IBAN:</strong> {{ pagamenti_iban|default:"Dati non configurati: contatta la segreteria" }}</p>
+                                                        {% if pagamenti_banca %}<p><strong>Banca:</strong> {{ pagamenti_banca }}</p>{% endif %}
+                                                        <p>Indica la causale suggerita nel pagamento.</p>
+                                                    </div>
+                                                </details>
+                                            {% endif %}
+                                        {% endif %}
                                         {% if iscrizione.stato == "ATTIVA" and attivita.termine_disiscrizione|date:"Y-m-d" >= oggi|date:"Y-m-d" %}
                                             <form action="{% url 'annulla_iscrizione' 'attivita' iscrizione.pk %}" method="post">
                                                 {% csrf_token %}
@@ -785,6 +897,24 @@
                                 {{ iscrizione.gara.data_gara|date:"d/m/Y" }}
                                 {% if iscrizione.gara.luogo %}· {{ iscrizione.gara.luogo }}{% endif %}
                             </p>
+                            {% if iscrizione.stato == "ISCRITTO" and iscrizione.gara.prezzo > 0 %}
+                                {% if iscrizione.importo_sconto > 0 %}
+                                    <p>Sconto applicato: € {{ iscrizione.importo_sconto }} · quota ridotta: € {{ iscrizione.quota_dovuta }} (listino € {{ iscrizione.quota_listino }})</p>
+                                {% endif %}
+                                <p>Stato pagamento: {{ iscrizione.stato_pagamento_label }}</p>
+                                {% if iscrizione.residuo_da_pagare > 0 %}
+                                    <p>Causale suggerita: NPS-GARA{{ iscrizione.pk }}-{{ socio.user.last_name|upper }}</p>
+                                    <details class="payment-details">
+                                        <summary>Coordinate per il pagamento</summary>
+                                        <div class="payment-details-content">
+                                            <p><strong>Intestatario:</strong> {{ pagamenti_intestatario|default:"Dati non configurati: contatta la segreteria" }}</p>
+                                            <p><strong>IBAN:</strong> {{ pagamenti_iban|default:"Dati non configurati: contatta la segreteria" }}</p>
+                                            {% if pagamenti_banca %}<p><strong>Banca:</strong> {{ pagamenti_banca }}</p>{% endif %}
+                                            <p>Indica la causale suggerita nel pagamento.</p>
+                                        </div>
+                                    </details>
+                                {% endif %}
+                            {% endif %}
                             {% for confronto in gara_storico.confronti %}
                                 <div class="race-comparisons">
                                     <h4>Disciplina: {{ confronto.disciplina }}</h4>
@@ -898,6 +1028,38 @@
             </div>
             </section>
         </div>
+
+        <section class="payment-history" aria-labelledby="payment-history-title">
+            <h2 id="payment-history-title">Storico pagamenti registrati</h2>
+            {% if pagamenti_registrati %}
+                <table>
+                    <thead>
+                        <tr>
+                            <th scope="col">Data</th>
+                            <th scope="col">Causale</th>
+                            <th scope="col">Tipo</th>
+                            <th scope="col">Importo</th>
+                            <th scope="col">Metodo</th>
+                            <th scope="col">Riferimento</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for pagamento in pagamenti_registrati %}
+                            <tr>
+                                <td>{{ pagamento.data_pagamento|date:"d/m/Y" }}</td>
+                                <td>{{ pagamento.get_causale_display }}</td>
+                                <td>{{ pagamento.get_tipo_movimento_display }}</td>
+                                <td>€ {{ pagamento.importo }}</td>
+                                <td>{{ pagamento.get_metodo_display }}</td>
+                                <td>{{ pagamento.riferimento|default:"—" }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            {% else %}
+                <p class="empty-state">Non ci sono ancora movimenti di pagamento registrati.</p>
+            {% endif %}
+        </section>
 
         <p class="footer-note">Per aggiornare i tuoi dati o ricevere assistenza, contatta la segreteria NPS Apnea.</p>
     </main>

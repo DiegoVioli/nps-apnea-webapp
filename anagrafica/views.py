@@ -4,6 +4,8 @@ from datetime import date, timedelta
 import logging
 import smtplib
 
+from django.contrib.admin.views.decorators import staff_member_required
+from django.conf import settings
 from django.shortcuts import render, redirect
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
@@ -14,10 +16,13 @@ from django.core.exceptions import PermissionDenied
 from django.core.mail import EmailMessage
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from openpyxl import Workbook
+from openpyxl.styles import Font
 
 from .consensi import (
     TIPI_CONSENSO,
@@ -53,6 +58,124 @@ from .models import (
 from .performance import prepara_storico_gare
 
 logger = logging.getLogger(__name__)
+
+
+def _righe_saldi_da_incassare():
+    configurazioni = (
+        (
+            IscrizioneAbbonamento.objects.filter(stato="ATTIVA")
+            .select_related("socio__user", "abbonamento__pacchetto")
+            .prefetch_related("pagamenti"),
+            "Abbonamento",
+            "abbonamento",
+            "admin:anagrafica_iscrizioneabbonamento_change",
+        ),
+        (
+            IscrizioneCorso.objects.filter(stato="ATTIVA")
+            .select_related("socio__user", "edizione__corso")
+            .prefetch_related("pagamenti"),
+            "Corso",
+            "edizione",
+            "admin:anagrafica_iscrizionecorso_change",
+        ),
+        (
+            IscrizioneGara.objects.exclude(stato="ANNULLATA")
+            .select_related("socio__user", "gara")
+            .prefetch_related("pagamenti"),
+            "Gara",
+            "gara",
+            "admin:anagrafica_iscrizionegara_change",
+        ),
+        (
+            IscrizioneAttivita.objects.filter(stato="ATTIVA")
+            .select_related("socio__user", "attivita")
+            .prefetch_related("pagamenti"),
+            "Attività",
+            "attivita",
+            "admin:anagrafica_iscrizioneattivita_change",
+        ),
+    )
+    righe = []
+    for iscrizioni, tipo, attivita_attr, admin_url_name in configurazioni:
+        for iscrizione in iscrizioni:
+            residuo = iscrizione.residuo_da_pagare
+            if residuo <= 0:
+                continue
+            socio = iscrizione.socio
+            nome_socio = (
+                socio.user.get_full_name().strip() or socio.user.username
+                if socio.user
+                else socio.codice_fiscale
+            )
+            righe.append(
+                {
+                    "socio": nome_socio,
+                    "tipologia": f"{tipo}: {getattr(iscrizione, attivita_attr)}",
+                    "quota": iscrizione.quota_dovuta,
+                    "versato": iscrizione.totale_versato,
+                    "residuo": residuo,
+                    "admin_url": reverse(admin_url_name, args=(iscrizione.pk,)),
+                }
+            )
+    return sorted(
+        righe,
+        key=lambda riga: (riga["socio"].casefold(), riga["tipologia"].casefold()),
+    )
+
+
+@staff_member_required
+def saldi_da_incassare(request):
+    righe = _righe_saldi_da_incassare()
+    if request.GET.get("export") == "xlsx":
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.title = "Saldi da incassare"
+        worksheet.append(
+            ("Socio", "Tipologia e attività", "Quota", "Versato", "Residuo", "Admin")
+        )
+        for cell in worksheet[1]:
+            cell.font = Font(bold=True)
+        for riga in righe:
+            worksheet.append(
+                (
+                    riga["socio"],
+                    riga["tipologia"],
+                    float(riga["quota"]),
+                    float(riga["versato"]),
+                    float(riga["residuo"]),
+                    "",
+                )
+            )
+            excel_row = worksheet.max_row
+            for column in (3, 4, 5):
+                worksheet.cell(excel_row, column).number_format = '"€" #,##0.00'
+            admin_cell = worksheet.cell(excel_row, 6)
+            admin_cell.value = "Apri iscrizione"
+            admin_cell.hyperlink = request.build_absolute_uri(riga["admin_url"])
+            admin_cell.style = "Hyperlink"
+        for column, width in enumerate((28, 42, 16, 16, 16, 20), start=1):
+            worksheet.column_dimensions[
+                worksheet.cell(1, column).column_letter
+            ].width = width
+
+        response = HttpResponse(
+            content_type=(
+                "application/vnd.openxmlformats-officedocument."
+                "spreadsheetml.sheet"
+            )
+        )
+        timestamp = timezone.localtime().strftime("%Y%m%d_%H%M")
+        response["Content-Disposition"] = (
+            f'attachment; filename="saldi_da_incassare_{timestamp}.xlsx"'
+        )
+        workbook.save(response)
+        return response
+
+    return render(
+        request,
+        "admin/saldi_da_incassare.html",
+        {"title": "Saldi da incassare", "righe": righe},
+    )
 
 
 def homepage(request):
@@ -288,7 +411,7 @@ def dashboard(request):
 
     edizioni_aperte = list(
         EdizioneCorso.objects.filter(
-            stato='APERTO_ISCRIZIONI',
+            stato="APERTO_ISCRIZIONI",
             data_fine__gte=oggi,
         )
         .select_related("corso")
@@ -301,7 +424,9 @@ def dashboard(request):
         .prefetch_related(
             Prefetch(
                 "iscrizioni",
-                queryset=IscrizioneCorso.objects.filter(socio=socio),
+                queryset=IscrizioneCorso.objects.filter(
+                    socio=socio
+                ).select_related("edizione").prefetch_related("pagamenti"),
                 to_attr="iscrizioni_del_socio",
             )
         )
@@ -309,6 +434,7 @@ def dashboard(request):
     for edizione in edizioni_aperte:
         edizione.iscrivibile = (
             socio.stato == "ATTIVO"
+            and edizione.stato == "APERTO_ISCRIZIONI"
             and not edizione.iscrizioni_del_socio
             and edizione.termine_iscrizioni is not None
             and edizione.termine_iscrizioni >= oggi
@@ -331,7 +457,7 @@ def dashboard(request):
                 "iscrizioni",
                 queryset=IscrizioneAttivita.objects.filter(socio=socio).order_by(
                     "-data_iscrizione", "-pk"
-                ),
+                ).select_related("attivita").prefetch_related("pagamenti"),
                 to_attr="iscrizioni_del_socio",
             )
         )
@@ -362,12 +488,21 @@ def dashboard(request):
         )
         .select_related('corso')
         .order_by('-data_fine', 'corso__nome')
+        .prefetch_related(
+            Prefetch(
+                "iscrizioni",
+                queryset=IscrizioneCorso.objects.filter(
+                    socio=socio
+                ).select_related("edizione").prefetch_related("pagamenti"),
+            )
+        )
     )
     iscrizioni_storiche_abbonamenti = (
         socio.iscrizioni_abbonamento.filter(
             Q(abbonamento__data_fine__lt=oggi) | Q(stato="ANNULLATA")
         )
         .select_related('abbonamento__pacchetto')
+        .prefetch_related("pagamenti")
         .order_by('-abbonamento__data_fine')
     )
     iscrizione_abbonamento_attiva = (
@@ -376,6 +511,7 @@ def dashboard(request):
             abbonamento__data_fine__gte=oggi,
         )
         .select_related("abbonamento__pacchetto")
+        .prefetch_related("pagamenti")
         .first()
     )
     gare_prossime = Gara.objects.none()
@@ -386,8 +522,10 @@ def dashboard(request):
         ).prefetch_related(
             Prefetch(
                 "iscrizioni",
-                queryset=IscrizioneGara.objects.filter(socio=socio).prefetch_related(
-                    "dichiarazioni"
+                queryset=IscrizioneGara.objects.filter(
+                    socio=socio
+                ).select_related("gara").prefetch_related(
+                    "dichiarazioni", "pagamenti"
                 ),
                 to_attr="iscrizioni_del_socio",
             )
@@ -427,9 +565,13 @@ def dashboard(request):
             gara__data_gara__lte=oggi,
         )
         .select_related("gara")
-        .prefetch_related("dichiarazioni", "risultati")
+        .prefetch_related("dichiarazioni", "risultati", "pagamenti")
         .order_by("-gara__data_gara")
     )
+    pagamenti_registrati = socio.pagamenti.order_by(
+        "-data_pagamento", "-pk"
+    )
+
     storico_gare, grafici_performance = prepara_storico_gare(
         iscrizioni_gare_passate
     )
@@ -451,6 +593,10 @@ def dashboard(request):
         "gare_prossime": gare_dashboard,
         "storico_gare": storico_gare,
         "grafici_performance": grafici_performance,
+        "pagamenti_intestatario": settings.PAGAMENTI_INTESTATARIO,
+        "pagamenti_iban": settings.PAGAMENTI_IBAN,
+        "pagamenti_banca": settings.PAGAMENTI_BANCA,
+        "pagamenti_registrati": pagamenti_registrati,
     }
     return render(request, 'dashboard.html', context)
 

@@ -1,7 +1,10 @@
 from django.contrib import admin
 from django.contrib import messages
+from django.contrib.admin import SimpleListFilter
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db.models import Case, DecimalField, F, Sum, Value, When
+from django.db.models.functions import Coalesce
 from django.forms.models import BaseInlineFormSet
 from django.http import HttpResponse
 from django.template.loader import render_to_string
@@ -24,8 +27,167 @@ from .models import (
     IscrizioneAbbonamento,
     IscrizioneCorso,
     ModificaScadenzaCertificato,
+    Pagamento,
     RichiestaInformazioni,
 )
+
+
+class PagamentoInline(admin.TabularInline):
+    model = Pagamento
+    extra = 0
+    fields = (
+        "causale",
+        "tipo_movimento",
+        "importo",
+        "metodo",
+        "data_pagamento",
+        "riferimento",
+    )
+
+
+class PagamentoAbbonamentoInline(PagamentoInline):
+    fk_name = "iscrizione_abbonamento"
+
+
+class PagamentoCorsoInline(PagamentoInline):
+    fk_name = "iscrizione_corso"
+
+
+class PagamentoAttivitaInline(PagamentoInline):
+    fk_name = "iscrizione_attivita"
+
+
+class PagamentoGaraInline(PagamentoInline):
+    fk_name = "iscrizione_gara"
+
+
+class PagamentiInlineAdminMixin:
+    select_related_fields = {
+        IscrizioneAbbonamento: ("abbonamento__pacchetto", "socio__user"),
+        IscrizioneCorso: ("edizione__corso", "socio__user"),
+        IscrizioneAttivita: ("attivita", "socio__user"),
+        IscrizioneGara: ("gara", "socio__user"),
+    }
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+        return queryset.select_related(
+            *self.select_related_fields[self.model]
+        ).prefetch_related("pagamenti")
+
+    def save_formset(self, request, form, formset, change):
+        for payment_form in formset.forms:
+            if isinstance(payment_form.instance, Pagamento):
+                payment_form.instance.registrato_da = request.user
+        super().save_formset(request, form, formset, change)
+
+    @admin.display(description="Quota dovuta")
+    def quota_dovuta_display(self, obj):
+        return _format_importo_euro(obj.quota_dovuta)
+
+    @admin.display(description="Versato")
+    def totale_versato_display(self, obj):
+        return _format_importo_euro(obj.totale_versato)
+
+    @admin.display(description="Residuo")
+    def residuo_da_pagare_display(self, obj):
+        return _format_importo_euro(obj.residuo_da_pagare)
+
+    @admin.display(description="Sconto / quota netta")
+    def sconto_quota_display(self, obj):
+        return (
+            f"{_format_importo_euro(obj.importo_sconto)} / "
+            f"{_format_importo_euro(obj.quota_dovuta)}"
+        )
+
+
+def _format_importo_euro(importo):
+    formattato = f"{importo:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"€ {formattato}"
+
+
+class StatoSaldoListFilter(SimpleListFilter):
+    title = "Stato saldo"
+    parameter_name = "saldo"
+
+    def lookups(self, request, model_admin):
+        return (
+            ("da_saldare", "Da saldare (residuo > 0)"),
+            ("saldati", "Saldati"),
+        )
+
+    def queryset(self, request, queryset):
+        configurazione = {
+            IscrizioneAbbonamento: ("abbonamento__prezzo", False),
+            IscrizioneCorso: ("edizione__prezzo", False),
+            IscrizioneAttivita: ("attivita__prezzo", False),
+            IscrizioneGara: ("gara__prezzo", True),
+        }.get(queryset.model)
+        if configurazione is None or self.value() not in {"da_saldare", "saldati"}:
+            return queryset
+
+        quota_field, gara = configurazione
+        importo_field = DecimalField(max_digits=8, decimal_places=2)
+        queryset = queryset.annotate(
+            _quota_saldo=F(quota_field),
+            _totale_netto=Coalesce(
+                Sum(
+                    Case(
+                        When(
+                            pagamenti__tipo_movimento="RIMBORSO",
+                            then=-F("pagamenti__importo"),
+                        ),
+                        default=F("pagamenti__importo"),
+                        output_field=importo_field,
+                    )
+                ),
+                Value(0, output_field=importo_field),
+                output_field=importo_field,
+            ),
+        )
+        queryset = (
+            queryset.exclude(stato="ANNULLATA")
+            if gara
+            else queryset.filter(stato="ATTIVA")
+        )
+        if self.value() == "da_saldare":
+            return queryset.filter(_quota_saldo__gt=F("_totale_netto"))
+        return queryset.filter(_quota_saldo__lte=F("_totale_netto"))
+
+
+@admin.register(Pagamento)
+class PagamentoAdmin(admin.ModelAdmin):
+    list_display = (
+        "data_pagamento",
+        "socio",
+        "causale",
+        "tipo_movimento",
+        "importo",
+        "metodo",
+        "riferimento",
+        "registrato_da",
+    )
+    list_filter = ("causale", "tipo_movimento", "metodo", "data_pagamento")
+    search_fields = (
+        "socio__user__first_name",
+        "socio__user__last_name",
+        "socio__user__email",
+        "socio__codice_fiscale",
+        "riferimento",
+    )
+    date_hierarchy = "data_pagamento"
+    autocomplete_fields = (
+        "socio",
+        "iscrizione_abbonamento",
+        "iscrizione_corso",
+        "iscrizione_attivita",
+        "iscrizione_gara",
+    )
+    readonly_fields = ("registrato_da", "creato_il")
+
+    def save_model(self, request, obj, form, change):
+        obj.registrato_da = request.user
+        super().save_model(request, obj, form, change)
 
 
 class GaraAdminForm(forms.ModelForm):
@@ -117,7 +279,7 @@ class GaraAdmin(admin.ModelAdmin):
 
 
 @admin.register(IscrizioneGara)
-class IscrizioneGaraAdmin(admin.ModelAdmin):
+class IscrizioneGaraAdmin(PagamentiInlineAdminMixin, admin.ModelAdmin):
     list_display = (
         "gara",
         "socio",
@@ -125,8 +287,12 @@ class IscrizioneGaraAdmin(admin.ModelAdmin):
         "richiesta_il",
         "certificato_valido_alla_gara",
         "email_conferma_inviata_il",
+        "sconto_quota_display",
+        "quota_dovuta_display",
+        "totale_versato_display",
+        "residuo_da_pagare_display",
     )
-    list_filter = ("stato", "gara")
+    list_filter = ("stato", "gara", StatoSaldoListFilter)
     search_fields = (
         "gara__nome",
         "socio__user__first_name",
@@ -143,12 +309,22 @@ class IscrizioneGaraAdmin(admin.ModelAdmin):
         "certificato_valido_alla_gara",
         "email_conferma_inviata_il",
     )
-    inlines = (DichiarazioneGaraInline, RisultatoGaraInline)
+    inlines = (
+        DichiarazioneGaraInline,
+        RisultatoGaraInline,
+        PagamentoGaraInline,
+    )
     actions = ("conferma_iscrizioni", "reinvia_email_conferme")
 
     def get_fields(self, request, obj=None):
         if obj is None:
-            return ("gara", "socio")
+            return (
+                "gara",
+                "socio",
+                "sconto_importo",
+                "sconto_percentuale",
+                "nota_sconto",
+            )
         return super().get_fields(request, obj)
 
     def get_readonly_fields(self, request, obj=None):
@@ -481,34 +657,67 @@ class AttivitaAdmin(admin.ModelAdmin):
 
 
 @admin.register(IscrizioneAttivita)
-class IscrizioneAttivitaAdmin(admin.ModelAdmin):
-    list_display = ("attivita", "socio", "stato", "data_iscrizione", "annullata_il")
-    list_filter = ("stato", "attivita")
+class IscrizioneAttivitaAdmin(PagamentiInlineAdminMixin, admin.ModelAdmin):
+    list_display = (
+        "attivita",
+        "socio",
+        "stato",
+        "data_iscrizione",
+        "annullata_il",
+        "sconto_quota_display",
+        "quota_dovuta_display",
+        "totale_versato_display",
+        "residuo_da_pagare_display",
+    )
+    list_filter = ("stato", "attivita", StatoSaldoListFilter)
     search_fields = ("attivita__nome", "socio__user__first_name", "socio__user__last_name")
     readonly_fields = ("data_iscrizione", "annullata_il")
+    inlines = (PagamentoAttivitaInline,)
 
 
 @admin.register(IscrizioneCorso)
-class IscrizioneCorsoAdmin(admin.ModelAdmin):
-    list_display = ("edizione", "socio", "stato", "data_iscrizione", "annullata_il")
-    list_filter = ("stato", "edizione__corso")
+class IscrizioneCorsoAdmin(PagamentiInlineAdminMixin, admin.ModelAdmin):
+    list_display = (
+        "edizione",
+        "socio",
+        "stato",
+        "data_iscrizione",
+        "annullata_il",
+        "sconto_quota_display",
+        "quota_dovuta_display",
+        "totale_versato_display",
+        "residuo_da_pagare_display",
+    )
+    list_filter = ("stato", "edizione__corso", StatoSaldoListFilter)
     search_fields = ("edizione__corso__nome", "socio__user__first_name", "socio__user__last_name")
     readonly_fields = ("data_iscrizione", "annullata_il")
+    inlines = (PagamentoCorsoInline,)
 
 
 @admin.register(IscrizioneAbbonamento)
-class IscrizioneAbbonamentoAdmin(admin.ModelAdmin):
-    list_display = ("abbonamento", "socio", "stato", "data_iscrizione", "annullata_il")
-    list_filter = ("stato", "abbonamento__stagione")
+class IscrizioneAbbonamentoAdmin(PagamentiInlineAdminMixin, admin.ModelAdmin):
+    list_display = (
+        "abbonamento",
+        "socio",
+        "stato",
+        "data_iscrizione",
+        "annullata_il",
+        "sconto_quota_display",
+        "quota_dovuta_display",
+        "totale_versato_display",
+        "residuo_da_pagare_display",
+    )
+    list_filter = ("stato", "abbonamento__stagione", StatoSaldoListFilter)
     search_fields = (
         "abbonamento__pacchetto__nome",
         "socio__user__first_name",
         "socio__user__last_name",
     )
     readonly_fields = ("data_iscrizione", "annullata_il")
+    inlines = (PagamentoAbbonamentoInline,)
 
-from django.contrib import admin
 from .admin_export import esporta_in_excel
 
 # Abilita l'esportazione Excel su TUTTI gli elenchi di Django Admin
 admin.site.add_action(esporta_in_excel)
+admin.site.index_template = "admin/nps_index.html"

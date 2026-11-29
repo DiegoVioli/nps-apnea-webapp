@@ -1,4 +1,6 @@
 from datetime import date, timedelta
+from decimal import Decimal
+from io import BytesIO
 import json
 import smtplib
 from unittest.mock import patch
@@ -7,14 +9,16 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from openpyxl import load_workbook
 
 from .consensi import TIPI_CONSENSO, consensi_mancanti, versioni_consenso_attuali
-from .admin import RichiestaInformazioniAdmin
+from .admin import IscrizioneCorsoAdmin, RichiestaInformazioniAdmin, StatoSaldoListFilter
 from .forms import SocioLoginForm
 from .gare import conferma_iscrizione_gara, invia_email_conferma_gara
 from .models import (
@@ -29,6 +33,7 @@ from .models import (
     IscrizioneGara,
     IscrizioneAbbonamento,
     ModificaScadenzaCertificato,
+    Pagamento,
     PacchettoAbbonamento,
     PromemoriaCertificato,
     RichiestaInformazioni,
@@ -44,6 +49,397 @@ DOCUMENTI_CONSENSO_TEST = {
     "privacy": {"versione": "2.1", "url": "/privacy.pdf"},
     "foto_video": {"versione": "1.2", "url": "/foto-video.pdf"},
 }
+
+
+@override_settings(
+    DOCUMENTI_CONSENSO=DOCUMENTI_CONSENSO_TEST,
+    PAGAMENTI_INTESTATARIO="A.S.D. Pagamenti Test",
+    PAGAMENTI_IBAN="IT0000000000000000000000000",
+    PAGAMENTI_BANCA="Banca di test",
+)
+class PagamentiTest(TestCase):
+    def setUp(self):
+        oggi = timezone.localdate()
+        self.user = User.objects.create_user(
+            username="pagamenti",
+            first_name="Ada",
+            last_name="Rossi",
+        )
+        self.socio = Socio.objects.create(
+            user=self.user,
+            codice_fiscale="PAGAMENTITEST000",
+            data_nascita=oggi - timedelta(days=365 * 30),
+            stato="ATTIVO",
+        )
+        self.altro_socio = Socio.objects.create(
+            codice_fiscale="PAGAMENTIALTRO00",
+            data_nascita=oggi - timedelta(days=365 * 25),
+        )
+        self.corso = Corso.objects.create(
+            nome="Corso pagamenti",
+            descrizione="Test dei pagamenti",
+        )
+        self.edizione = EdizioneCorso.objects.create(
+            corso=self.corso,
+            data_inizio=oggi + timedelta(days=10),
+            data_fine=oggi + timedelta(days=20),
+            termine_iscrizioni=oggi + timedelta(days=5),
+            termine_disiscrizione=oggi + timedelta(days=5),
+            posti_massimi=10,
+            prezzo="100.00",
+            stato="APERTO_ISCRIZIONI",
+        )
+        self.iscrizione = IscrizioneCorso.objects.create(
+            socio=self.socio,
+            edizione=self.edizione,
+        )
+        self.attivita = Attivita.objects.create(
+            nome="Attività test",
+            data=oggi + timedelta(days=30),
+            luogo="Piscina",
+            termine_iscrizioni=oggi + timedelta(days=20),
+            termine_disiscrizione=oggi + timedelta(days=20),
+            prezzo="50.00",
+        )
+        self.iscrizione_attivita = IscrizioneAttivita.objects.create(
+            socio=self.socio,
+            attivita=self.attivita,
+        )
+
+    def crea_pagamento(self, importo, tipo_movimento="UNICO", **kwargs):
+        return Pagamento.objects.create(
+            socio=self.socio,
+            causale="CORSO",
+            tipo_movimento=tipo_movimento,
+            importo=importo,
+            iscrizione_corso=self.iscrizione,
+            **kwargs,
+        )
+
+    def test_stato_saldo_filter_usa_totale_netto_e_solo_iscrizioni_attive(self):
+        edizione_saldata = EdizioneCorso.objects.create(
+            corso=self.corso,
+            data_inizio=self.edizione.data_inizio,
+            data_fine=self.edizione.data_fine,
+            termine_iscrizioni=self.edizione.termine_iscrizioni,
+            termine_disiscrizione=self.edizione.termine_disiscrizione,
+            posti_massimi=10,
+            prezzo="20.00",
+            stato="APERTO_ISCRIZIONI",
+        )
+        iscrizione_saldata = IscrizioneCorso.objects.create(
+            socio=self.socio,
+            edizione=edizione_saldata,
+        )
+        Pagamento.objects.create(
+            socio=self.socio,
+            causale="CORSO",
+            importo="25.00",
+            iscrizione_corso=iscrizione_saldata,
+        )
+        Pagamento.objects.create(
+            socio=self.socio,
+            causale="CORSO",
+            tipo_movimento="RIMBORSO",
+            importo="5.00",
+            iscrizione_corso=iscrizione_saldata,
+        )
+        edizione_annullata = EdizioneCorso.objects.create(
+            corso=self.corso,
+            data_inizio=self.edizione.data_inizio,
+            data_fine=self.edizione.data_fine,
+            termine_iscrizioni=self.edizione.termine_iscrizioni,
+            termine_disiscrizione=self.edizione.termine_disiscrizione,
+            posti_massimi=10,
+            prezzo="10.00",
+            stato="APERTO_ISCRIZIONI",
+        )
+        iscrizione_annullata = IscrizioneCorso.objects.create(
+            socio=self.socio,
+            edizione=edizione_annullata,
+            stato="ANNULLATA",
+        )
+
+        model_admin = IscrizioneCorsoAdmin(IscrizioneCorso, admin.site)
+        request = RequestFactory().get("/admin/?saldo=da_saldare")
+        filtro = StatoSaldoListFilter(
+            request,
+            request.GET.copy(),
+            IscrizioneCorso,
+            model_admin,
+        )
+        da_saldare = filtro.queryset(request, IscrizioneCorso.objects.all())
+        self.assertEqual(list(da_saldare), [self.iscrizione])
+
+        request = RequestFactory().get("/admin/?saldo=saldati")
+        filtro = StatoSaldoListFilter(
+            request,
+            request.GET.copy(),
+            IscrizioneCorso,
+            model_admin,
+        )
+        saldati = filtro.queryset(request, IscrizioneCorso.objects.all())
+        self.assertEqual(list(saldati), [iscrizione_saldata])
+        self.assertNotIn(iscrizione_annullata, da_saldare)
+
+    def test_saldi_da_incassare_richiede_staff_e_mostra_links_admin(self):
+        response = self.client.get(reverse("saldi_da_incassare"))
+        self.assertEqual(response.status_code, 302)
+
+        oggi = timezone.localdate()
+        pacchetto = PacchettoAbbonamento.objects.create(
+            nome="Abbonamento saldo",
+        )
+        abbonamento = StagioneAbbonamento.objects.create(
+            pacchetto=pacchetto,
+            stagione="2026/2027",
+            prezzo="120.00",
+            data_inizio=oggi + timedelta(days=20),
+            data_fine=oggi + timedelta(days=100),
+            termine_disiscrizione=oggi + timedelta(days=10),
+        )
+        iscrizione_abbonamento = IscrizioneAbbonamento.objects.create(
+            socio=self.socio,
+            abbonamento=abbonamento,
+        )
+        gara = Gara.objects.create(
+            nome="Gara saldo",
+            data_gara=oggi + timedelta(days=30),
+            termine_iscrizioni=oggi + timedelta(days=20),
+            termine_disiscrizione=oggi + timedelta(days=15),
+            prezzo="40.00",
+            discipline=["DYN"],
+        )
+        iscrizione_gara = IscrizioneGara.objects.create(
+            socio=self.socio,
+            gara=gara,
+        )
+
+        staff = User.objects.create_superuser(
+            username="staff_saldi",
+            email="staff-saldi@example.com",
+            password="StrongPass!4831",
+        )
+        self.client.force_login(staff)
+        response = self.client.get(reverse("saldi_da_incassare"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Ada Rossi")
+        self.assertContains(response, "Corso: Corso pagamenti")
+        self.assertContains(response, "Attività: Attività test")
+        self.assertContains(response, "Abbonamento: Abbonamento saldo (2026/2027)")
+        self.assertContains(response, "Gara: Gara saldo")
+        self.assertContains(
+            response,
+            reverse("admin:anagrafica_iscrizionecorso_change", args=(self.iscrizione.pk,)),
+        )
+        self.assertContains(
+            response,
+            reverse(
+                "admin:anagrafica_iscrizioneabbonamento_change",
+                args=(iscrizione_abbonamento.pk,),
+            ),
+        )
+        self.assertContains(
+            response,
+            reverse("admin:anagrafica_iscrizionegara_change", args=(iscrizione_gara.pk,)),
+        )
+
+        admin_index = self.client.get(reverse("admin:index"))
+        self.assertContains(admin_index, reverse("saldi_da_incassare"))
+
+    def test_export_saldi_da_incassare_restituisce_le_stesse_righe_excel(self):
+        staff = User.objects.create_superuser(
+            username="staff_export_saldi",
+            email="staff-export-saldi@example.com",
+            password="StrongPass!4831",
+        )
+        self.client.force_login(staff)
+
+        response = self.client.get(
+            reverse("saldi_da_incassare"),
+            {"export": "xlsx"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        workbook = load_workbook(BytesIO(response.content), read_only=True)
+        righe = list(workbook.active.iter_rows(values_only=True))
+        self.assertEqual(
+            righe[0],
+            ("Socio", "Tipologia e attività", "Quota", "Versato", "Residuo", "Admin"),
+        )
+        self.assertEqual(len(righe), 3)
+        self.assertTrue(any(str(riga[1]).startswith("Corso:") for riga in righe[1:]))
+        self.assertTrue(
+            any(str(riga[1]).startswith("Attività:") for riga in righe[1:])
+        )
+
+    def test_riepilogo_calcola_versamenti_caparra_residuo_e_rimborsi(self):
+        self.crea_pagamento("30.00", tipo_movimento="CAPARRA")
+        self.crea_pagamento("40.00", tipo_movimento="ACCONTO")
+        self.crea_pagamento("10.00", tipo_movimento="RIMBORSO")
+
+        self.iscrizione.refresh_from_db()
+        self.assertEqual(self.iscrizione.totale_versato, Decimal("60.00"))
+        self.assertEqual(self.iscrizione.caparra_versata, Decimal("20.00"))
+        self.assertEqual(self.iscrizione.residuo_da_pagare, Decimal("40.00"))
+        self.assertEqual(
+            self.iscrizione.stato_pagamento_label,
+            "Versato € 60,00 · Residuo € 40,00",
+        )
+
+        self.crea_pagamento("100.00", tipo_movimento="RIMBORSO")
+        self.iscrizione.refresh_from_db()
+        self.assertEqual(self.iscrizione.caparra_versata, Decimal("0.00"))
+
+    def test_sconto_fisso_riduce_la_quota_dovuta_e_il_residuo(self):
+        self.iscrizione.sconto_importo = Decimal("15.00")
+        self.iscrizione.save(update_fields=("sconto_importo",))
+
+        self.assertEqual(self.iscrizione.quota_listino, Decimal("100.00"))
+        self.assertEqual(self.iscrizione.importo_sconto, Decimal("15.00"))
+        self.assertEqual(self.iscrizione.quota_dovuta, Decimal("85.00"))
+        self.assertEqual(self.iscrizione.residuo_da_pagare, Decimal("85.00"))
+
+        self.iscrizione.sconto_importo = Decimal("150.00")
+        self.iscrizione.save(update_fields=("sconto_importo",))
+        self.assertEqual(self.iscrizione.importo_sconto, Decimal("100.00"))
+        self.assertEqual(self.iscrizione.quota_dovuta, Decimal("0.00"))
+
+    def test_sconto_percentuale_calcola_quota_netta_e_residuo(self):
+        self.iscrizione.sconto_percentuale = Decimal("12.50")
+        self.iscrizione.save(update_fields=("sconto_percentuale",))
+        self.crea_pagamento("10.00")
+
+        self.assertEqual(self.iscrizione.importo_sconto, Decimal("12.50"))
+        self.assertEqual(self.iscrizione.quota_dovuta, Decimal("87.50"))
+        self.assertEqual(self.iscrizione.residuo_da_pagare, Decimal("77.50"))
+
+    def test_sconto_rifiuta_valori_fuori_range_e_doppia_impostazione(self):
+        configurazioni_non_valide = (
+            (Decimal("-1.00"), Decimal("0.00")),
+            (Decimal("0.00"), Decimal("-0.01")),
+            (Decimal("0.00"), Decimal("100.01")),
+            (Decimal("1.00"), Decimal("5.00")),
+        )
+        for importo, percentuale in configurazioni_non_valide:
+            with self.subTest(importo=importo, percentuale=percentuale):
+                self.iscrizione.sconto_importo = importo
+                self.iscrizione.sconto_percentuale = percentuale
+                with self.assertRaises(ValidationError):
+                    self.iscrizione.save()
+
+    def test_pagamento_puo_auto_popolare_il_socio_dall_iscrizione(self):
+        pagamento = Pagamento(
+            causale="CORSO",
+            importo=Decimal("10.00"),
+            iscrizione_corso=self.iscrizione,
+        )
+        pagamento.save()
+
+        self.assertEqual(pagamento.socio, self.socio)
+
+    def test_clean_rifiuta_importo_non_positivo(self):
+        pagamento = Pagamento(
+            socio=self.socio,
+            causale="CORSO",
+            importo=Decimal("0.00"),
+            iscrizione_corso=self.iscrizione,
+        )
+
+        with self.assertRaises(ValidationError):
+            pagamento.clean()
+
+    def test_clean_rifiuta_socio_incoerente(self):
+        pagamento = Pagamento(
+            socio=self.altro_socio,
+            causale="CORSO",
+            importo=Decimal("10.00"),
+            iscrizione_corso=self.iscrizione,
+        )
+
+        with self.assertRaises(ValidationError):
+            pagamento.clean()
+
+    def test_clean_rifiuta_causale_non_coerente(self):
+        pagamento = Pagamento(
+            socio=self.socio,
+            causale="ATTIVITA",
+            importo=Decimal("10.00"),
+            iscrizione_corso=self.iscrizione,
+        )
+
+        with self.assertRaises(ValidationError):
+            pagamento.clean()
+
+    def test_clean_rifiuta_collegamento_a_due_iscrizioni(self):
+        pagamento = Pagamento(
+            socio=self.socio,
+            causale="CORSO",
+            importo=Decimal("10.00"),
+            iscrizione_corso=self.iscrizione,
+            iscrizione_attivita=self.iscrizione_attivita,
+        )
+
+        with self.assertRaises(ValidationError):
+            pagamento.clean()
+
+    def test_dashboard_mostra_stato_e_causale_solo_se_restano_importi(self):
+        self.iscrizione.sconto_importo = Decimal("10.00")
+        self.iscrizione.save(update_fields=("sconto_importo",))
+        ConsensoSocio.objects.bulk_create(
+            [
+                ConsensoSocio(
+                    socio=self.socio,
+                    tipo=tipo,
+                    versione_modulo=DOCUMENTI_CONSENSO_TEST[chiave]["versione"],
+                    accettato_il=timezone.now(),
+                    indirizzo_ip="127.0.0.1",
+                )
+                for tipo, chiave, _ in TIPI_CONSENSO
+            ]
+        )
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertContains(response, "Da versare € 90,00")
+        self.assertContains(response, "Sconto applicato")
+        self.assertContains(response, "quota ridotta")
+        self.assertContains(
+            response,
+            f"NPS-CORSO{self.iscrizione.pk}-ROSSI",
+        )
+        self.assertContains(response, "Coordinate per il pagamento", count=2)
+        self.assertContains(response, "A.S.D. Pagamenti Test")
+        self.assertContains(response, "IT0000000000000000000000000")
+        self.assertContains(response, "Non ci sono ancora movimenti di pagamento registrati.")
+
+        self.crea_pagamento("90.00", riferimento="TRN-TEST")
+        Pagamento.objects.create(
+            socio=self.socio,
+            causale="ATTIVITA",
+            importo="50.00",
+            iscrizione_attivita=self.iscrizione_attivita,
+        )
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertContains(response, "Saldato")
+        self.assertContains(response, "Storico pagamenti registrati")
+        self.assertContains(response, "TRN-TEST")
+        self.assertContains(response, "Bonifico")
+        self.assertNotContains(response, "Coordinate per il pagamento")
+        self.assertNotContains(
+            response,
+            "Non ci sono ancora movimenti di pagamento registrati.",
+        )
+        self.assertNotContains(
+            response,
+            f"NPS-CORSO{self.iscrizione.pk}-ROSSI",
+        )
 
 
 class ModuliItalianiTests(TestCase):
@@ -844,12 +1240,18 @@ class DashboardTests(TestCase):
                     reverse("pagina_staff_certificati"),
                     count=1,
                 )
+                self.assertContains(
+                    response,
+                    reverse("saldi_da_incassare"),
+                    count=1,
+                )
                 self.assertContains(response, reverse("admin:index"), count=1)
             else:
                 self.assertNotContains(
                     response,
                     reverse("pagina_staff_certificati"),
                 )
+                self.assertNotContains(response, reverse("saldi_da_incassare"))
                 self.assertNotContains(response, reverse("admin:index"))
 
     def test_dashboard_shows_member_status_and_activity_sections(self):
@@ -1391,6 +1793,9 @@ class GareTests(TestCase):
             {
                 "gara": str(self.gara.pk),
                 "socio": str(self.socio.pk),
+                "sconto_importo": "0.00",
+                "sconto_percentuale": "0.00",
+                "nota_sconto": "",
                 "dichiarazioni-TOTAL_FORMS": "1",
                 "dichiarazioni-INITIAL_FORMS": "0",
                 "dichiarazioni-MIN_NUM_FORMS": "1",
@@ -1403,6 +1808,10 @@ class GareTests(TestCase):
                 "risultati-INITIAL_FORMS": "0",
                 "risultati-MIN_NUM_FORMS": "0",
                 "risultati-MAX_NUM_FORMS": "1000",
+                "pagamenti-TOTAL_FORMS": "0",
+                "pagamenti-INITIAL_FORMS": "0",
+                "pagamenti-MIN_NUM_FORMS": "0",
+                "pagamenti-MAX_NUM_FORMS": "1000",
                 "_save": "Salva",
             },
         )

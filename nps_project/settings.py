@@ -204,6 +204,9 @@ EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "webmaster@localhost")
 CERTIFICATI_API_TOKEN = os.environ.get("CERTIFICATI_API_TOKEN", "")
+PAGAMENTI_INTESTATARIO = os.environ.get("PAGAMENTI_INTESTATARIO", "")
+PAGAMENTI_IBAN = os.environ.get("PAGAMENTI_IBAN", "")
+PAGAMENTI_BANCA = os.environ.get("PAGAMENTI_BANCA", "")
 
 DOCUMENTI_CONSENSO = {
     "regolamento": {
