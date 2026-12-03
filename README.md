@@ -64,7 +64,8 @@ server gestito e il relativo backend Django.
 Lo staff crea e pubblica le gare da **Amministrazione > Gare**, indicando
 quota, data, termine d'iscrizione e discipline (DYN, DNF, STA, CWT, CNF e FIM).
 Le gare pubblicate sono visibili nell'area socio ai soci attivi; la quota è
-informativa, il gestionale non processa pagamenti.
+informativa. Le transazioni avvengono fuori dalla webapp e i pagamenti ricevuti
+sono registrati manualmente dallo staff nell'admin.
 
 Ogni socio può iscriversi una sola volta per gara, scegliendo una sola delle
 discipline offerte. Dichiara distanza e tempo per DYN/DNF, tempo per STA,
@@ -101,7 +102,9 @@ attività pubblicate dalla dashboard; possono annullare le iscrizioni entro la
 data limite indicata. La data limite è inclusiva. Dopo la scadenza il sistema
 blocca l'annullamento; entro il termine la caparra è rimborsabile, mentre
 superata la scadenza l'eventuale caparra è persa in caso di rinuncia o mancata
-partecipazione. I rimborsi sono gestiti manualmente dalla segreteria.
+partecipazione. L'annullamento non esegue automaticamente un rimborso: la
+segreteria registra il movimento nell'admin e definisce la quota finale
+trattenuta o rimborsabile.
 
 Lo staff può censire uscite al mare, al lago, a Y-40 e altre iniziative da
 **Amministrazione > Attività**, specificando nome, data, luogo, termini
@@ -109,7 +112,7 @@ d'iscrizione e disiscrizione, quota ed eventuale caparra. Le attività
 pubblicate compaiono nella dashboard dei soci, che possono iscriversi entro il
 termine previsto. Le iscrizioni annullate e la data di annullamento restano
 consultabili dall'admin; le caparre sono indicate sull'attività e gli eventuali
-rimborsi vanno gestiti manualmente fuori dal sistema, senza pagamenti automatici.
+rimborsi vengono registrati manualmente dallo staff, senza pagamenti automatici.
 
 Le iscrizioni ai corsi precedenti alla migration sono trasferite nel nuovo
 storico senza perdere i soci iscritti. Applicare le migration prima di
@@ -118,6 +121,39 @@ distribuire la funzionalità:
 ```powershell
 python manage.py migrate
 ```
+
+## Pagamenti, saldi e crediti
+
+La webapp non incassa pagamenti né chiede ai soci ricevute o prove di pagamento.
+Lo staff registra i movimenti effettivamente ricevuti da **Amministrazione >
+Pagamenti**, oppure dall'inline Pagamenti della relativa iscrizione. Ogni
+movimento può essere collegato a una sola iscrizione. I rimborsi già erogati
+vanno registrati come movimento di tipo **Rimborso**; registrare un rimborso
+non effettua un trasferimento di denaro.
+
+La quota dovuta di un'iscrizione è il prezzo al netto dell'eventuale sconto. Il
+versato netto è dato dai pagamenti ricevuti meno i rimborsi registrati. Il
+residuo è `max(quota dovuta - versato netto, 0)`; il credito della singola
+iscrizione è `max(versato netto - quota dovuta, 0)`. I crediti di iscrizioni
+diverse non vengono compensati automaticamente con i rispettivi residui a
+debito e i pagamenti non associati a un'iscrizione non vengono attribuiti come
+credito.
+
+Gli utenti staff possono consultare `/staff/saldi-da-incassare/` per i residui
+ancora da incassare e scaricare lo stesso elenco in formato Excel. La pagina
+`/crediti/` elenca i crediti residui, i rimborsi già registrati e i link alle
+iscrizioni nell'admin. Entrambe le pagine richiedono un account staff e
+consentono di passare rapidamente all'altra.
+
+Quando un'iscrizione viene annullata, la quota finale dopo annullamento resta
+inizialmente vuota. Fino a quando la segreteria non la definisce nell'admin,
+`/crediti/` mostra l'iscrizione come **Da definire** senza calcolare credito o
+rimborso. La segreteria può impostare la quota finale a zero, così tutto il
+versato netto residuo risulta a credito, oppure indicare quanto trattenere come
+quota o penale. Una volta valorizzata, il credito è calcolato come
+`max(versato netto - quota finale, 0)`. Definire la quota non invia denaro:
+ogni rimborso effettivamente erogato deve essere registrato separatamente come
+movimento di tipo **Rimborso** nell'admin.
 
 ## Promemoria certificati medici
 

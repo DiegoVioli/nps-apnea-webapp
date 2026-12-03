@@ -116,7 +116,7 @@ class PagamentiTest(TestCase):
             **kwargs,
         )
 
-    def test_stato_saldo_filter_usa_totale_netto_e_solo_iscrizioni_attive(self):
+    def test_stato_saldo_filter_considera_quota_finale_delle_iscrizioni_annullate(self):
         edizione_saldata = EdizioneCorso.objects.create(
             corso=self.corso,
             data_inizio=self.edizione.data_inizio,
@@ -159,6 +159,14 @@ class PagamentiTest(TestCase):
             edizione=edizione_annullata,
             stato="ANNULLATA",
         )
+        iscrizione_annullata.quota_finale_annullamento = Decimal("12.00")
+        iscrizione_annullata.save(update_fields=("quota_finale_annullamento",))
+        Pagamento.objects.create(
+            socio=self.socio,
+            causale="CORSO",
+            importo="5.00",
+            iscrizione_corso=iscrizione_annullata,
+        )
 
         model_admin = IscrizioneCorsoAdmin(IscrizioneCorso, admin.site)
         request = RequestFactory().get("/admin/?saldo=da_saldare")
@@ -169,7 +177,10 @@ class PagamentiTest(TestCase):
             model_admin,
         )
         da_saldare = filtro.queryset(request, IscrizioneCorso.objects.all())
-        self.assertEqual(list(da_saldare), [self.iscrizione])
+        self.assertEqual(
+            set(da_saldare),
+            {self.iscrizione, iscrizione_annullata},
+        )
 
         request = RequestFactory().get("/admin/?saldo=saldati")
         filtro = StatoSaldoListFilter(
@@ -180,7 +191,26 @@ class PagamentiTest(TestCase):
         )
         saldati = filtro.queryset(request, IscrizioneCorso.objects.all())
         self.assertEqual(list(saldati), [iscrizione_saldata])
-        self.assertNotIn(iscrizione_annullata, da_saldare)
+
+    def test_admin_mostra_da_definire_per_quota_e_residuo_annullati(self):
+        self.iscrizione.stato = "ANNULLATA"
+        self.iscrizione.save(update_fields=("stato",))
+        staff = User.objects.create_superuser(
+            username="staff_quota_non_definita",
+            email="staff-quota-non-definita@example.com",
+            password="StrongPass!4831",
+        )
+        self.client.force_login(staff)
+
+        response = self.client.get(
+            reverse("admin:anagrafica_iscrizionecorso_changelist"),
+            {"stato__exact": "ANNULLATA"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Da definire")
+        self.assertNotContains(response, "€ 100,00")
+        self.assertContains(response, str(self.iscrizione.pk))
 
     def test_saldi_da_incassare_richiede_staff_e_mostra_links_admin(self):
         response = self.client.get(reverse("saldi_da_incassare"))
@@ -213,6 +243,11 @@ class PagamentiTest(TestCase):
         iscrizione_gara = IscrizioneGara.objects.create(
             socio=self.socio,
             gara=gara,
+        )
+        self.iscrizione_attivita.stato = "ANNULLATA"
+        self.iscrizione_attivita.quota_finale_annullamento = Decimal("25.00")
+        self.iscrizione_attivita.save(
+            update_fields=("stato", "quota_finale_annullamento")
         )
 
         staff = User.objects.create_superuser(
@@ -247,6 +282,7 @@ class PagamentiTest(TestCase):
 
         admin_index = self.client.get(reverse("admin:index"))
         self.assertContains(admin_index, reverse("saldi_da_incassare"))
+        self.assertContains(admin_index, reverse("crediti_soci"))
 
     def test_export_saldi_da_incassare_restituisce_le_stesse_righe_excel(self):
         staff = User.objects.create_superuser(
@@ -270,13 +306,79 @@ class PagamentiTest(TestCase):
         righe = list(workbook.active.iter_rows(values_only=True))
         self.assertEqual(
             righe[0],
-            ("Socio", "Tipologia e attività", "Quota", "Versato", "Residuo", "Admin"),
+            (
+                "Socio",
+                "Tipologia e attività",
+                "Quota",
+                "Versato",
+                "Residuo",
+                "Rimborsato",
+                "Admin",
+            ),
         )
         self.assertEqual(len(righe), 3)
         self.assertTrue(any(str(riga[1]).startswith("Corso:") for riga in righe[1:]))
         self.assertTrue(
             any(str(riga[1]).startswith("Attività:") for riga in righe[1:])
         )
+
+    def test_crediti_soci_richiede_staff_e_distingue_annullamenti_da_definire(self):
+        response = self.client.get(reverse("crediti_soci"))
+        self.assertEqual(response.status_code, 302)
+
+        Pagamento.objects.create(
+            socio=self.socio,
+            causale="CORSO",
+            importo="120.00",
+            iscrizione_corso=self.iscrizione,
+        )
+        Pagamento.objects.create(
+            socio=self.socio,
+            causale="CORSO",
+            tipo_movimento="RIMBORSO",
+            importo="15.00",
+            iscrizione_corso=self.iscrizione,
+        )
+
+        staff = User.objects.create_superuser(
+            username="staff_crediti",
+            email="staff-crediti@example.com",
+            password="StrongPass!4831",
+        )
+        self.client.force_login(staff)
+        response = self.client.get(reverse("crediti_soci"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Crediti residui soci")
+        self.assertContains(response, "Credito disponibile")
+        self.assertContains(response, "€ 5,00")
+        self.assertEqual(self.socio.credito_disponibile, Decimal("5.00"))
+
+        self.iscrizione.stato = "ANNULLATA"
+        self.iscrizione.save(update_fields=("stato",))
+        response = self.client.get(reverse("crediti_soci"))
+
+        self.assertContains(response, "Da definire")
+        self.assertContains(response, "Saldi da incassare")
+        self.assertNotContains(response, "105.00")
+        self.assertNotContains(response, "15.00")
+        self.assertContains(
+            response,
+            reverse(
+                "admin:anagrafica_iscrizionecorso_change",
+                args=(self.iscrizione.pk,),
+            ),
+        )
+
+        self.iscrizione.quota_finale_annullamento = Decimal("90.00")
+        self.iscrizione.save(update_fields=("quota_finale_annullamento",))
+        response = self.client.get(reverse("crediti_soci"))
+
+        self.assertContains(response, "Credito disponibile")
+        self.assertContains(response, "€ 90,00")
+        self.assertContains(response, "€ 105,00")
+        self.assertContains(response, "€ 15,00")
+        self.assertEqual(self.socio.credito_disponibile, Decimal("15.00"))
 
     def test_riepilogo_calcola_versamenti_caparra_residuo_e_rimborsi(self):
         self.crea_pagamento("30.00", tipo_movimento="CAPARRA")
@@ -295,6 +397,86 @@ class PagamentiTest(TestCase):
         self.crea_pagamento("100.00", tipo_movimento="RIMBORSO")
         self.iscrizione.refresh_from_db()
         self.assertEqual(self.iscrizione.caparra_versata, Decimal("0.00"))
+
+    def test_eccedenza_crea_credito_e_rimborso_e_riduce_il_saldo(self):
+        self.crea_pagamento("120.00")
+
+        self.iscrizione.refresh_from_db()
+        self.assertEqual(self.iscrizione.residuo_da_pagare, Decimal("0.00"))
+        self.assertEqual(self.iscrizione.credito_disponibile, Decimal("20.00"))
+        self.assertEqual(
+            self.iscrizione.stato_pagamento_label,
+            "Saldato · Credito € 20,00",
+        )
+        self.assertEqual(self.socio.credito_disponibile, Decimal("20.00"))
+
+        Pagamento.objects.create(
+            socio=self.socio,
+            causale="CORSO",
+            tipo_movimento="RIMBORSO",
+            importo="15.00",
+            iscrizione_corso=self.iscrizione,
+        )
+        self.iscrizione.refresh_from_db()
+        self.assertEqual(self.iscrizione.totale_rimborsato, Decimal("15.00"))
+        self.assertEqual(self.iscrizione.credito_disponibile, Decimal("5.00"))
+        self.assertEqual(self.socio.credito_disponibile, Decimal("5.00"))
+
+    def test_rimborso_riduce_il_totale_e_il_credito_delliscrizione(self):
+        self.crea_pagamento("30.00")
+        rimborso = Pagamento.objects.create(
+            socio=self.socio,
+            causale="CORSO",
+            tipo_movimento="RIMBORSO",
+            importo=Decimal("31.00"),
+            iscrizione_corso=self.iscrizione,
+        )
+        self.iscrizione.refresh_from_db()
+        self.assertEqual(self.iscrizione.totale_versato, Decimal("-1.00"))
+        self.assertEqual(self.iscrizione.totale_rimborsato, Decimal("31.00"))
+        self.assertEqual(rimborso.tipo_movimento, "RIMBORSO")
+
+    def test_quota_finale_annullamento_richiede_iscrizione_annullata_e_non_negativa(self):
+        self.iscrizione.quota_finale_annullamento = Decimal("10.00")
+        with self.assertRaises(ValidationError):
+            self.iscrizione.save()
+
+        self.iscrizione.stato = "ANNULLATA"
+        self.iscrizione.quota_finale_annullamento = Decimal("-0.01")
+        with self.assertRaises(ValidationError):
+            self.iscrizione.save()
+
+    def test_dashboard_mostra_credito_disponibile_e_rimborsi_registrati(self):
+        self.iscrizione_attivita.delete()
+        self.crea_pagamento("120.00")
+        Pagamento.objects.create(
+            socio=self.socio,
+            causale="CORSO",
+            tipo_movimento="RIMBORSO",
+            importo="10.00",
+            iscrizione_corso=self.iscrizione,
+            riferimento="RIMBORSO-TEST",
+        )
+        ConsensoSocio.objects.bulk_create(
+            [
+                ConsensoSocio(
+                    socio=self.socio,
+                    tipo=tipo,
+                    versione_modulo=DOCUMENTI_CONSENSO_TEST[chiave]["versione"],
+                    accettato_il=timezone.now(),
+                    indirizzo_ip="127.0.0.1",
+                )
+                for tipo, chiave, _ in TIPI_CONSENSO
+            ]
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertContains(response, "Saldato · Credito € 10,00")
+        self.assertContains(response, "Credito disponibile")
+        self.assertContains(response, "Rimborsi registrati complessivamente")
+        self.assertContains(response, "RIMBORSO-TEST")
 
     def test_sconto_fisso_riduce_la_quota_dovuta_e_il_residuo(self):
         self.iscrizione.sconto_importo = Decimal("15.00")

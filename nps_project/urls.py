@@ -24,6 +24,7 @@ from anagrafica.api import (
 )
 from anagrafica.views import (
     consensi_socio,
+    crediti_soci,
     dashboard,
     homepage,
     annulla_iscrizione,
@@ -100,6 +101,7 @@ urlpatterns = [
         saldi_da_incassare,
         name='saldi_da_incassare',
     ),
+    path('crediti/', crediti_soci, name='crediti_soci'),
     path(
         'staff/certificati/<int:socio_id>/modifica/',
         modifica_scadenza_certificato,

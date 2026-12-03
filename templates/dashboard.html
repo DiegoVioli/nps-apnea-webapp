@@ -1031,6 +1031,14 @@
 
         <section class="payment-history" aria-labelledby="payment-history-title">
             <h2 id="payment-history-title">Storico pagamenti registrati</h2>
+            {% if socio.credito_disponibile > 0 %}
+                <div class="detail-badge badge-good" role="status">
+                    Credito disponibile: € {{ socio.credito_disponibile }}
+                </div>
+            {% endif %}
+            {% if socio.totale_rimborsato > 0 %}
+                <p>Rimborsi registrati complessivamente: € {{ socio.totale_rimborsato }}</p>
+            {% endif %}
             {% if pagamenti_registrati %}
                 <table>
                     <thead>

@@ -32,6 +32,17 @@ class RiepilogoPagamentiMixin(models.Model):
         blank=True,
         verbose_name="Nota / Motivo sconto",
     )
+    quota_finale_annullamento = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        verbose_name="Quota finale dopo annullamento (€)",
+        help_text=(
+            "Lascia vuoto finché la segreteria non ha definito la quota "
+            "trattenuta o rimborsabile."
+        ),
+    )
 
     class Meta:
         abstract = True
@@ -55,6 +66,20 @@ class RiepilogoPagamentiMixin(models.Model):
         ):
             errors["__all__"] = (
                 "Imposta uno sconto fisso oppure percentuale, non entrambi."
+            )
+        if (
+            self.quota_finale_annullamento is not None
+            and self.quota_finale_annullamento < 0
+        ):
+            errors["quota_finale_annullamento"] = (
+                "La quota finale dopo annullamento non può essere negativa."
+            )
+        if (
+            self.quota_finale_annullamento is not None
+            and getattr(self, "stato", None) != "ANNULLATA"
+        ):
+            errors["quota_finale_annullamento"] = (
+                "La quota finale si può definire solo per un'iscrizione annullata."
             )
         if errors:
             raise ValidationError(errors)
@@ -113,9 +138,21 @@ class RiepilogoPagamentiMixin(models.Model):
 
     @property
     def quota_dovuta(self):
+        if (
+            getattr(self, "stato", None) == "ANNULLATA"
+            and self.quota_finale_annullamento is not None
+        ):
+            return self.quota_finale_annullamento
         return max(
             self.quota_listino - self.importo_sconto,
             Decimal("0.00"),
+        )
+
+    @property
+    def annullamento_da_definire(self):
+        return (
+            getattr(self, "stato", None) == "ANNULLATA"
+            and self.quota_finale_annullamento is None
         )
 
     @property
@@ -148,12 +185,40 @@ class RiepilogoPagamentiMixin(models.Model):
         return max(self.quota_dovuta - self.totale_versato, Decimal("0.00"))
 
     @property
+    def totale_rimborsato(self):
+        return sum(
+            (
+                pagamento.importo
+                for pagamento in self._pagamenti_collegati()
+                if pagamento.tipo_movimento == "RIMBORSO"
+            ),
+            Decimal("0.00"),
+        )
+
+    @property
+    def credito_disponibile(self):
+        if self.annullamento_da_definire:
+            return Decimal("0.00")
+        return max(
+            self.totale_versato - self.quota_dovuta,
+            Decimal("0.00"),
+        )
+
+    @property
     def stato_pagamento_label(self):
         dovuto = self.quota_dovuta
         if dovuto <= 0:
+            credito = self.credito_disponibile
+            if credito > 0:
+                credito_formattato = _format_importo_pagamento(credito)
+                return f"Saldato · Credito € {credito_formattato}"
             return "Quota non prevista / € 0,00"
         residuo = self.residuo_da_pagare
         if residuo == 0:
+            credito = self.credito_disponibile
+            if credito > 0:
+                credito_formattato = _format_importo_pagamento(credito)
+                return f"Saldato · Credito € {credito_formattato}"
             return "Saldato"
         residuo_formattato = _format_importo_pagamento(residuo)
         if self.totale_versato > 0:
@@ -202,6 +267,76 @@ class Socio(models.Model):
         certificato_ok = self.scadenza_certificato_medico is not None and self.scadenza_certificato_medico >= today
         
         return self.stato == 'ATTIVO' and quota_ok and certificato_ok
+
+    @property
+    def totale_pagamenti_netto(self):
+        versamenti = sum(
+            (
+                pagamento.importo
+                for pagamento in self.pagamenti.all()
+                if pagamento.tipo_movimento != "RIMBORSO"
+            ),
+            Decimal("0.00"),
+        )
+        rimborsi = sum(
+            (
+                pagamento.importo
+                for pagamento in self.pagamenti.all()
+                if pagamento.tipo_movimento == "RIMBORSO"
+            ),
+            Decimal("0.00"),
+        )
+        return versamenti - rimborsi
+
+    @property
+    def totale_rimborsato(self):
+        return sum(
+            (
+                pagamento.importo
+                for pagamento in self.pagamenti.all()
+                if pagamento.tipo_movimento == "RIMBORSO"
+            ),
+            Decimal("0.00"),
+        )
+
+    @property
+    def quota_dovuta_attiva(self):
+        iscrizioni_attive = (
+            list(self.iscrizioni_abbonamento.filter(stato="ATTIVA").prefetch_related("pagamenti"))
+            + list(self.iscrizioni_corso.filter(stato="ATTIVA").prefetch_related("pagamenti"))
+            + list(self.iscrizioni_attivita.filter(stato="ATTIVA").prefetch_related("pagamenti"))
+            + list(self.iscrizioni_gara.exclude(stato="ANNULLATA").prefetch_related("pagamenti"))
+        )
+        return sum(
+            (iscrizione.quota_dovuta for iscrizione in iscrizioni_attive),
+            Decimal("0.00"),
+        )
+
+    @property
+    def credito_disponibile(self):
+        iscrizioni = (
+            list(
+                self.iscrizioni_abbonamento.select_related("abbonamento")
+                .prefetch_related("pagamenti")
+            )
+            + list(
+                self.iscrizioni_corso.select_related("edizione")
+                .prefetch_related("pagamenti")
+            )
+            + list(
+                self.iscrizioni_attivita.select_related("attivita")
+                .prefetch_related("pagamenti")
+            )
+            + list(
+                self.iscrizioni_gara.select_related("gara").prefetch_related(
+                    "pagamenti"
+                )
+            )
+        )
+        return sum(
+            (iscrizione.credito_disponibile for iscrizione in iscrizioni),
+            Decimal("0.00"),
+        )
     
     def __str__(self):
         if self.user:

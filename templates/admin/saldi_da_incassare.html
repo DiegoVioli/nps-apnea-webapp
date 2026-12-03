@@ -13,6 +13,7 @@
             <h2>Iscrizioni con residuo da pagare</h2>
             <p>
                 <a class="button" href="?export=xlsx">Esporta in Excel</a>
+                <a class="button" href="{% url 'crediti_soci' %}">Crediti residui soci</a>
             </p>
             {% if righe %}
                 <div class="results">
@@ -24,6 +25,7 @@
                                 <th scope="col">Quota</th>
                                 <th scope="col">Versato</th>
                                 <th scope="col">Residuo</th>
+                                <th scope="col">Rimborsato</th>
                                 <th scope="col">Amministrazione</th>
                             </tr>
                         </thead>
@@ -35,6 +37,7 @@
                                     <td>€ {{ riga.quota }}</td>
                                     <td>€ {{ riga.versato }}</td>
                                     <td>€ {{ riga.residuo }}</td>
+                                    <td>€ {{ riga.rimborsato }}</td>
                                     <td>
                                         <a href="{{ riga.admin_url }}">Apri iscrizione</a>
                                     </td>
@@ -44,7 +47,7 @@
                     </table>
                 </div>
             {% else %}
-                <p>Non risultano iscrizioni attive con importi da incassare.</p>
+                <p>Non risultano iscrizioni con importi da incassare.</p>
             {% endif %}
         </div>
     </div>

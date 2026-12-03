@@ -63,7 +63,13 @@ logger = logging.getLogger(__name__)
 def _righe_saldi_da_incassare():
     configurazioni = (
         (
-            IscrizioneAbbonamento.objects.filter(stato="ATTIVA")
+            IscrizioneAbbonamento.objects.filter(
+                Q(stato="ATTIVA")
+                | Q(
+                    stato="ANNULLATA",
+                    quota_finale_annullamento__isnull=False,
+                )
+            )
             .select_related("socio__user", "abbonamento__pacchetto")
             .prefetch_related("pagamenti"),
             "Abbonamento",
@@ -71,7 +77,13 @@ def _righe_saldi_da_incassare():
             "admin:anagrafica_iscrizioneabbonamento_change",
         ),
         (
-            IscrizioneCorso.objects.filter(stato="ATTIVA")
+            IscrizioneCorso.objects.filter(
+                Q(stato="ATTIVA")
+                | Q(
+                    stato="ANNULLATA",
+                    quota_finale_annullamento__isnull=False,
+                )
+            )
             .select_related("socio__user", "edizione__corso")
             .prefetch_related("pagamenti"),
             "Corso",
@@ -79,7 +91,13 @@ def _righe_saldi_da_incassare():
             "admin:anagrafica_iscrizionecorso_change",
         ),
         (
-            IscrizioneGara.objects.exclude(stato="ANNULLATA")
+            IscrizioneGara.objects.filter(
+                ~Q(stato="ANNULLATA")
+                | Q(
+                    stato="ANNULLATA",
+                    quota_finale_annullamento__isnull=False,
+                )
+            )
             .select_related("socio__user", "gara")
             .prefetch_related("pagamenti"),
             "Gara",
@@ -87,7 +105,13 @@ def _righe_saldi_da_incassare():
             "admin:anagrafica_iscrizionegara_change",
         ),
         (
-            IscrizioneAttivita.objects.filter(stato="ATTIVA")
+            IscrizioneAttivita.objects.filter(
+                Q(stato="ATTIVA")
+                | Q(
+                    stato="ANNULLATA",
+                    quota_finale_annullamento__isnull=False,
+                )
+            )
             .select_related("socio__user", "attivita")
             .prefetch_related("pagamenti"),
             "Attività",
@@ -114,12 +138,100 @@ def _righe_saldi_da_incassare():
                     "quota": iscrizione.quota_dovuta,
                     "versato": iscrizione.totale_versato,
                     "residuo": residuo,
+                    "rimborsato": iscrizione.totale_rimborsato,
                     "admin_url": reverse(admin_url_name, args=(iscrizione.pk,)),
                 }
             )
     return sorted(
         righe,
         key=lambda riga: (riga["socio"].casefold(), riga["tipologia"].casefold()),
+    )
+
+
+def _righe_crediti_soci():
+    configurazioni = (
+        (
+            IscrizioneAbbonamento.objects.all()
+            .select_related("socio__user", "abbonamento__pacchetto")
+            .prefetch_related("pagamenti"),
+            "Abbonamento",
+            "abbonamento",
+            "admin:anagrafica_iscrizioneabbonamento_change",
+        ),
+        (
+            IscrizioneCorso.objects.all()
+            .select_related("socio__user", "edizione__corso")
+            .prefetch_related("pagamenti"),
+            "Corso",
+            "edizione",
+            "admin:anagrafica_iscrizionecorso_change",
+        ),
+        (
+            IscrizioneGara.objects.all()
+            .select_related("socio__user", "gara")
+            .prefetch_related("pagamenti"),
+            "Gara",
+            "gara",
+            "admin:anagrafica_iscrizionegara_change",
+        ),
+        (
+            IscrizioneAttivita.objects.all()
+            .select_related("socio__user", "attivita")
+            .prefetch_related("pagamenti"),
+            "Attività",
+            "attivita",
+            "admin:anagrafica_iscrizioneattivita_change",
+        ),
+    )
+    righe = []
+    for iscrizioni, tipo, attivita_attr, admin_url_name in configurazioni:
+        for iscrizione in iscrizioni:
+            annullamento_da_definire = iscrizione.annullamento_da_definire
+            credito = (
+                None
+                if annullamento_da_definire
+                else iscrizione.credito_disponibile
+            )
+            if not annullamento_da_definire and credito <= 0:
+                continue
+
+            socio = iscrizione.socio
+            nome_socio = (
+                socio.user.get_full_name().strip() or socio.user.username
+                if socio.user
+                else socio.codice_fiscale
+            )
+            riga = {
+                "socio": nome_socio,
+                "tipologia": f"{tipo}: {getattr(iscrizione, attivita_attr)}",
+                "stato_contabile": (
+                    "Da definire"
+                    if annullamento_da_definire
+                    else "Credito disponibile"
+                ),
+                "da_definire": annullamento_da_definire,
+                "quota": None,
+                "versato": None,
+                "rimborsato": None,
+                "credito": credito,
+                "admin_url": reverse(admin_url_name, args=(iscrizione.pk,)),
+            }
+            if not annullamento_da_definire:
+                riga.update(
+                    {
+                        "quota": iscrizione.quota_dovuta,
+                        "versato": iscrizione.totale_versato,
+                        "rimborsato": iscrizione.totale_rimborsato,
+                    }
+                )
+            righe.append(riga)
+
+    return sorted(
+        righe,
+        key=lambda riga: (
+            riga["socio"].casefold(),
+            riga["tipologia"].casefold(),
+        ),
     )
 
 
@@ -131,7 +243,15 @@ def saldi_da_incassare(request):
         worksheet = workbook.active
         worksheet.title = "Saldi da incassare"
         worksheet.append(
-            ("Socio", "Tipologia e attività", "Quota", "Versato", "Residuo", "Admin")
+            (
+                "Socio",
+                "Tipologia e attività",
+                "Quota",
+                "Versato",
+                "Residuo",
+                "Rimborsato",
+                "Admin",
+            )
         )
         for cell in worksheet[1]:
             cell.font = Font(bold=True)
@@ -143,17 +263,18 @@ def saldi_da_incassare(request):
                     float(riga["quota"]),
                     float(riga["versato"]),
                     float(riga["residuo"]),
+                    float(riga["rimborsato"]),
                     "",
                 )
             )
             excel_row = worksheet.max_row
-            for column in (3, 4, 5):
+            for column in (3, 4, 5, 6):
                 worksheet.cell(excel_row, column).number_format = '"€" #,##0.00'
-            admin_cell = worksheet.cell(excel_row, 6)
+            admin_cell = worksheet.cell(excel_row, 7)
             admin_cell.value = "Apri iscrizione"
             admin_cell.hyperlink = request.build_absolute_uri(riga["admin_url"])
             admin_cell.style = "Hyperlink"
-        for column, width in enumerate((28, 42, 16, 16, 16, 20), start=1):
+        for column, width in enumerate((28, 42, 16, 16, 16, 16, 20), start=1):
             worksheet.column_dimensions[
                 worksheet.cell(1, column).column_letter
             ].width = width
@@ -175,6 +296,18 @@ def saldi_da_incassare(request):
         request,
         "admin/saldi_da_incassare.html",
         {"title": "Saldi da incassare", "righe": righe},
+    )
+
+
+@staff_member_required
+def crediti_soci(request):
+    return render(
+        request,
+        "admin/crediti_soci.html",
+        {
+            "title": "Crediti residui soci",
+            "righe": _righe_crediti_soci(),
+        },
     )
 
 

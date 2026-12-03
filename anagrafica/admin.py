@@ -3,7 +3,7 @@ from django.contrib import messages
 from django.contrib.admin import SimpleListFilter
 from django import forms
 from django.core.exceptions import ValidationError
-from django.db.models import Case, DecimalField, F, Sum, Value, When
+from django.db.models import Case, DecimalField, F, Q, Sum, Value, When
 from django.db.models.functions import Coalesce
 from django.forms.models import BaseInlineFormSet
 from django.http import HttpResponse
@@ -83,6 +83,8 @@ class PagamentiInlineAdminMixin:
 
     @admin.display(description="Quota dovuta")
     def quota_dovuta_display(self, obj):
+        if obj.annullamento_da_definire:
+            return "Da definire"
         return _format_importo_euro(obj.quota_dovuta)
 
     @admin.display(description="Versato")
@@ -91,10 +93,24 @@ class PagamentiInlineAdminMixin:
 
     @admin.display(description="Residuo")
     def residuo_da_pagare_display(self, obj):
+        if obj.annullamento_da_definire:
+            return "Da definire"
         return _format_importo_euro(obj.residuo_da_pagare)
+
+    @admin.display(description="Credito")
+    def credito_disponibile_display(self, obj):
+        if obj.annullamento_da_definire:
+            return "Da definire"
+        return _format_importo_euro(obj.credito_disponibile)
+
+    @admin.display(description="Rimborsato")
+    def totale_rimborsato_display(self, obj):
+        return _format_importo_euro(obj.totale_rimborsato)
 
     @admin.display(description="Sconto / quota netta")
     def sconto_quota_display(self, obj):
+        if obj.annullamento_da_definire:
+            return "Da definire"
         return (
             f"{_format_importo_euro(obj.importo_sconto)} / "
             f"{_format_importo_euro(obj.quota_dovuta)}"
@@ -129,7 +145,15 @@ class StatoSaldoListFilter(SimpleListFilter):
         quota_field, gara = configurazione
         importo_field = DecimalField(max_digits=8, decimal_places=2)
         queryset = queryset.annotate(
-            _quota_saldo=F(quota_field),
+            _quota_saldo=Case(
+                When(
+                    stato="ANNULLATA",
+                    quota_finale_annullamento__isnull=False,
+                    then=F("quota_finale_annullamento"),
+                ),
+                default=F(quota_field),
+                output_field=importo_field,
+            ),
             _totale_netto=Coalesce(
                 Sum(
                     Case(
@@ -145,10 +169,17 @@ class StatoSaldoListFilter(SimpleListFilter):
                 output_field=importo_field,
             ),
         )
-        queryset = (
-            queryset.exclude(stato="ANNULLATA")
+        stato_attivo = (
+            Q(stato__in=("IN_ATTESA", "ISCRITTO"))
             if gara
-            else queryset.filter(stato="ATTIVA")
+            else Q(stato="ATTIVA")
+        )
+        queryset = queryset.filter(
+            stato_attivo
+            | Q(
+                stato="ANNULLATA",
+                quota_finale_annullamento__isnull=False,
+            )
         )
         if self.value() == "da_saldare":
             return queryset.filter(_quota_saldo__gt=F("_totale_netto"))
@@ -291,6 +322,8 @@ class IscrizioneGaraAdmin(PagamentiInlineAdminMixin, admin.ModelAdmin):
         "quota_dovuta_display",
         "totale_versato_display",
         "residuo_da_pagare_display",
+        "credito_disponibile_display",
+        "totale_rimborsato_display",
     )
     list_filter = ("stato", "gara", StatoSaldoListFilter)
     search_fields = (
@@ -668,6 +701,8 @@ class IscrizioneAttivitaAdmin(PagamentiInlineAdminMixin, admin.ModelAdmin):
         "quota_dovuta_display",
         "totale_versato_display",
         "residuo_da_pagare_display",
+        "credito_disponibile_display",
+        "totale_rimborsato_display",
     )
     list_filter = ("stato", "attivita", StatoSaldoListFilter)
     search_fields = ("attivita__nome", "socio__user__first_name", "socio__user__last_name")
@@ -687,6 +722,8 @@ class IscrizioneCorsoAdmin(PagamentiInlineAdminMixin, admin.ModelAdmin):
         "quota_dovuta_display",
         "totale_versato_display",
         "residuo_da_pagare_display",
+        "credito_disponibile_display",
+        "totale_rimborsato_display",
     )
     list_filter = ("stato", "edizione__corso", StatoSaldoListFilter)
     search_fields = ("edizione__corso__nome", "socio__user__first_name", "socio__user__last_name")
@@ -706,6 +743,8 @@ class IscrizioneAbbonamentoAdmin(PagamentiInlineAdminMixin, admin.ModelAdmin):
         "quota_dovuta_display",
         "totale_versato_display",
         "residuo_da_pagare_display",
+        "credito_disponibile_display",
+        "totale_rimborsato_display",
     )
     list_filter = ("stato", "abbonamento__stagione", StatoSaldoListFilter)
     search_fields = (

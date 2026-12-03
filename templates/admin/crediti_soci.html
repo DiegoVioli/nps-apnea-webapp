@@ -1,0 +1,60 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+    <div class="breadcrumbs">
+        <a href="{% url 'admin:index' %}">Home</a>
+        &rsaquo; Crediti residui soci
+    </div>
+{% endblock %}
+
+{% block content %}
+    <div id="content-main">
+        <div class="module">
+            <h2>Crediti residui soci</h2>
+            <p>
+                <a class="button" href="{% url 'saldi_da_incassare' %}">Saldi da incassare</a>
+            </p>
+            {% if righe %}
+                <div class="results">
+                    <table id="result_list">
+                        <thead>
+                            <tr>
+                                <th scope="col">Socio</th>
+                                <th scope="col">Iscrizione</th>
+                                <th scope="col">Stato contabile</th>
+                                <th scope="col">Quota finale</th>
+                                <th scope="col">Versato netto</th>
+                                <th scope="col">Rimborsato</th>
+                                <th scope="col">Credito residuo</th>
+                                <th scope="col">Amministrazione</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for riga in righe %}
+                                <tr>
+                                    <td>{{ riga.socio }}</td>
+                                    <td>{{ riga.tipologia }}</td>
+                                    <td>{{ riga.stato_contabile }}</td>
+                                    {% if riga.da_definire %}
+                                        <td>—</td>
+                                        <td>—</td>
+                                        <td>—</td>
+                                        <td>—</td>
+                                    {% else %}
+                                        <td>€ {{ riga.quota }}</td>
+                                        <td>€ {{ riga.versato }}</td>
+                                        <td>€ {{ riga.rimborsato }}</td>
+                                        <td>€ {{ riga.credito }}</td>
+                                    {% endif %}
+                                    <td><a href="{{ riga.admin_url }}">Apri iscrizione</a></td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p>Non risultano crediti residui o annullamenti da definire.</p>
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}
