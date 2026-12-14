@@ -26,6 +26,7 @@ from anagrafica.views import (
     consensi_socio,
     crediti_soci,
     dashboard,
+    healthz,
     homepage,
     annulla_iscrizione,
     modifica_dichiarazione_gara,
@@ -129,4 +130,5 @@ urlpatterns = [
 
         # NUOVO URL PER LA SOTTOSCRIZIONE
     path('sottoscrivi/abbonamento/<int:abbonamento_id>/', sottoscrivi_abbonamento, name='sottoscrivi_abbonamento'),
+    path("healthz/", healthz, name="healthz"),
 ]

@@ -1182,3 +1182,11 @@ def sottoscrivi_abbonamento(request, abbonamento_id):
     socio.save()
 
     return redirect('dashboard')
+
+    from django.http import HttpResponse
+from django.views.decorators.http import require_GET
+
+
+@require_GET
+def healthz(request):
+    return HttpResponse("ok", content_type="text/plain", status=200)
