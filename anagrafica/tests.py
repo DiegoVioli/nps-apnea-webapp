@@ -2,19 +2,24 @@ from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
 import json
+import re
 import smtplib
 from unittest.mock import patch
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
+from django.contrib.auth.tokens import default_token_generator
+from django.conf import settings
 from django.core import mail
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from django.utils.http import urlsafe_base64_encode
 from django.utils import timezone
+from django.utils.encoding import force_bytes
 from openpyxl import load_workbook
 
 from .consensi import TIPI_CONSENSO, consensi_mancanti, versioni_consenso_attuali
@@ -630,6 +635,124 @@ class ModuliItalianiTests(TestCase):
 
         self.assertEqual(form.fields["username"].label, "Nome utente")
         self.assertEqual(form.fields["password"].label, "Password")
+
+    def test_login_page_contains_password_reset_link(self):
+        response = self.client.get(reverse("login"))
+
+        self.assertContains(response, reverse("password_reset"))
+        self.assertContains(response, "Password dimenticata?")
+
+
+class RecuperoPasswordTests(TestCase):
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="web@example.com",
+    )
+    def test_reset_request_is_neutral_and_sends_registered_user_email(self):
+        get_user_model().objects.create_user(
+            username="test.prova",
+            email="test.prova@example.com",
+            password="PasswordProvvisoria123!",
+        )
+
+        response = self.client.post(
+            reverse("password_reset"),
+            {"email": "test.prova@example.com"},
+        )
+
+        self.assertRedirects(response, reverse("password_reset_done"))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].subject, "Recupero password NPS Apnea")
+        self.assertIn("password-reset", mail.outbox[0].body)
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    )
+    def test_reset_request_unknown_email_remains_neutral(self):
+        response = self.client.post(
+            reverse("password_reset"),
+            {"email": "nonregistrato@example.com"},
+        )
+
+        self.assertRedirects(response, reverse("password_reset_done"))
+        done_response = self.client.get(reverse("password_reset_done"))
+        self.assertContains(done_response, "Se l'indirizzo email è registrato")
+        self.assertEqual(len(mail.outbox), 0)
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="web@example.com",
+    )
+    def test_valid_reset_link_changes_password(self):
+        user = get_user_model().objects.create_user(
+            username="test.prova",
+            email="test.prova@example.com",
+            password="VecchiaPassword123!",
+        )
+        self.client.post(
+            reverse("password_reset"),
+            {"email": "test.prova@example.com"},
+        )
+
+        match = re.search(
+            r"/password-reset/([^/\s]+)/([^/\s]+)/",
+            mail.outbox[0].body,
+        )
+        self.assertIsNotNone(match)
+        confirm_url = reverse(
+            "password_reset_confirm",
+            kwargs={"uidb64": match.group(1), "token": match.group(2)},
+        )
+
+        confirm_response = self.client.get(confirm_url)
+        set_password_url = confirm_response.url
+        response = self.client.post(
+            set_password_url,
+            {
+                "new_password1": "NuovaPassword456!",
+                "new_password2": "NuovaPassword456!",
+            },
+        )
+
+        self.assertRedirects(response, reverse("password_reset_complete"))
+        user.refresh_from_db()
+        self.assertTrue(user.check_password("NuovaPassword456!"))
+        self.assertFalse(user.check_password("VecchiaPassword123!"))
+
+    def test_invalid_reset_link_is_rejected(self):
+        uid = urlsafe_base64_encode(force_bytes(999999))
+        response = self.client.get(
+            reverse(
+                "password_reset_confirm",
+                kwargs={"uidb64": uid, "token": "token-non-valido"},
+            )
+        )
+
+        self.assertContains(response, "Link non valido")
+
+    @override_settings(PASSWORD_RESET_TIMEOUT=1)
+    def test_expired_reset_link_is_rejected(self):
+        user = get_user_model().objects.create_user(
+            username="test.scaduto",
+            email="test.scaduto@example.com",
+            password="VecchiaPassword123!",
+        )
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        expired_timestamp = 1
+        token = default_token_generator._make_token_with_timestamp(
+            user,
+            expired_timestamp,
+            settings.SECRET_KEY,
+        )
+
+        response = self.client.get(
+            reverse(
+                "password_reset_confirm",
+                kwargs={"uidb64": uid, "token": token},
+            )
+        )
+
+        self.assertContains(response, "Link non valido")
 
 
 class HomepageOfferteTest(TestCase):

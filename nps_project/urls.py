@@ -126,6 +126,38 @@ urlpatterns = [
         ),
         name='login',
     ),
+    path(
+        'password-reset/',
+        auth_views.PasswordResetView.as_view(
+            template_name='password_reset/form.html',
+            email_template_name='password_reset/email.txt',
+            subject_template_name='password_reset/subject.txt',
+            success_url='/password-reset/confermata/',
+        ),
+        name='password_reset',
+    ),
+    path(
+        'password-reset/confermata/',
+        auth_views.PasswordResetDoneView.as_view(
+            template_name='password_reset/done.html',
+        ),
+        name='password_reset_done',
+    ),
+    path(
+        'password-reset/<uidb64>/<token>/',
+        auth_views.PasswordResetConfirmView.as_view(
+            template_name='password_reset/confirm.html',
+            success_url='/password-reset/completata/',
+        ),
+        name='password_reset_confirm',
+    ),
+    path(
+        'password-reset/completata/',
+        auth_views.PasswordResetCompleteView.as_view(
+            template_name='password_reset/complete.html',
+        ),
+        name='password_reset_complete',
+    ),
     path('logout/', auth_views.LogoutView.as_view(), name='logout'),
 
         # NUOVO URL PER LA SOTTOSCRIZIONE

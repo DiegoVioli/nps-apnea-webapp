@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Nuova password | NPS Apnea</title>
+    {% include "includes/public_styles.html" %}
+</head>
+<body>
+    <main class="page">
+        <section class="auth-card" style="max-width: 560px; margin: 50px auto 0;">
+            {% if validlink %}
+                <h2>Scegli una nuova password</h2>
+                <form class="auth-form" method="post">
+                    {% csrf_token %}
+                    {{ form.as_p }}
+                    <button class="primary-button" type="submit">Conferma nuova password</button>
+                </form>
+            {% else %}
+                <h2>Link non valido</h2>
+                <p>Il link di recupero non è valido o è scaduto.</p>
+                <p class="auth-switch"><a class="text-link" href="{% url 'password_reset' %}">Richiedi un nuovo link</a></p>
+            {% endif %}
+        </section>
+    </main>
+</body>
+</html>

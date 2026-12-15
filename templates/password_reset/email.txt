@@ -1,0 +1,6 @@
+Hai ricevuto questa email perché hai richiesto la reimpostazione della password per il tuo account NPS Apnea.
+
+Apri questo link per scegliere una nuova password:
+{{ protocol }}://{{ domain }}{% url 'password_reset_confirm' uidb64=uid token=token %}
+
+Se non hai richiesto tu la reimpostazione, puoi ignorare questo messaggio.
