@@ -184,16 +184,12 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LOGIN_REDIRECT_URL = '/dashboard/'
 LOGOUT_REDIRECT_URL = '/'
 
-EMAIL_BACKEND = os.environ.get(
-    "EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND") or (
+    "django.core.mail.backends.console.EmailBackend"
 )
-EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
-EMAIL_PORT = int(os.environ["EMAIL_PORT"]) if os.environ.get("EMAIL_PORT") else None
-EMAIL_USE_TLS = True
-EMAIL_USE_SSL = False
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "")
+DEFAULT_FROM_NAME = os.environ.get("DEFAULT_FROM_NAME") or "NPS Apnea"
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 CERTIFICATI_API_TOKEN = os.environ.get("CERTIFICATI_API_TOKEN", "")
 PAGAMENTI_INTESTATARIO = os.environ.get("PAGAMENTI_INTESTATARIO", "")
 PAGAMENTI_IBAN = os.environ.get("PAGAMENTI_IBAN", "")
