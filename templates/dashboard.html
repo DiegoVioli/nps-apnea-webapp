@@ -425,13 +425,14 @@
                 <span class="brand-caption">Area socio</span>
             </span>
         </a>
-        {% if user.is_staff %}
-            <div class="topbar-actions">
+        <div class="topbar-actions">
+            {% if user.is_staff %}
                 <a class="topbar-link" href="{% url 'pagina_staff_certificati' %}">Certificati soci</a>
                 <a class="topbar-link" href="{% url 'saldi_da_incassare' %}">Saldi da incassare</a>
                 <a class="topbar-link" href="{% url 'admin:index' %}">Amministrazione</a>
-            </div>
-        {% endif %}
+            {% endif %}
+            <a class="topbar-link" href="{% url 'profilo' %}">Profilo</a>
+        </div>
         <form class="logout-form" action="{% url 'logout' %}" method="post">
             {% csrf_token %}
             <button class="logout-button" type="submit">Esci</button>

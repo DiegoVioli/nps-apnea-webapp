@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Profilo | NPS Apnea</title>
+    {% include "includes/public_styles.html" %}
+    <style>
+        .profile-success {
+            margin: 0 0 16px;
+            padding: 12px 14px;
+            color: #147d58;
+            background: #e8f6ef;
+            border-radius: 10px;
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="{% url 'dashboard' %}" aria-label="NPS Apnea, area socio">
+            <span class="brand-mark" aria-hidden="true">NPS</span>
+            <span>
+                NPS Apnea
+                <span class="brand-caption">Area socio</span>
+            </span>
+        </a>
+        <a class="topbar-link" href="{% url 'dashboard' %}">Torna all'area socio</a>
+    </header>
+
+    <main class="page">
+        <div class="auth-layout">
+            <section class="auth-intro">
+                <p class="eyebrow" style="color: var(--teal);">Il tuo account</p>
+                <h1>Profilo</h1>
+                <p>Qui puoi consultare l'indirizzo email associato al tuo account.</p>
+            </section>
+
+            <section class="auth-card" aria-labelledby="profile-title">
+                <h2 id="profile-title">Email</h2>
+                <p class="auth-caption">
+                    Email attuale: <strong>{{ request.user.email|default:"Non impostata" }}</strong>
+                </p>
+                {% for message in messages %}
+                    <p class="profile-success" role="status">{{ message }}</p>
+                {% endfor %}
+                <p class="auth-caption">
+                    Per cambiarla inserisci il nuovo indirizzo e la password attuale.
+                    L'email resterà invariata finché non confermerai il link ricevuto.
+                </p>
+                <form class="auth-form" method="post">
+                    {% csrf_token %}
+                    {% if form.non_field_errors %}
+                        <div class="form-errors" role="alert">{{ form.non_field_errors }}</div>
+                    {% endif %}
+                    {{ form.as_p }}
+                    <button class="primary-button" type="submit">Invia link di conferma</button>
+                </form>
+            </section>
+        </div>
+    </main>
+</body>
+</html>

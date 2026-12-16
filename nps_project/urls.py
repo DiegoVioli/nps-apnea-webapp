@@ -26,6 +26,7 @@ from anagrafica.views import (
     consensi_socio,
     crediti_soci,
     dashboard,
+    conferma_cambio_email,
     healthz,
     homepage,
     annulla_iscrizione,
@@ -33,6 +34,7 @@ from anagrafica.views import (
     modifica_risultati_gara,
     modifica_scadenza_certificato,
     pagina_staff_certificati,
+    profilo_socio,
     richiesta_informazioni,
     richiesta_informazioni_confermata,
     registrazione_socio,
@@ -62,6 +64,12 @@ urlpatterns = [
     ),
 
     path('dashboard/', dashboard, name='dashboard'),
+    path('profilo/', profilo_socio, name='profilo'),
+    path(
+        'profilo/email/conferma/<str:token>/',
+        conferma_cambio_email,
+        name='conferma_cambio_email',
+    ),
     path(
         "iscrizioni/<str:tipo>/<int:iscrizione_id>/annulla/",
         annulla_iscrizione,

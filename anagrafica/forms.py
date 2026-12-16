@@ -5,7 +5,7 @@ from django.conf import settings
 from django.utils.html import format_html
 
 from .consensi import TIPI_CONSENSO, url_documento_consenso
-from .models import Gara
+from .models import Gara, Socio
 
 
 class ModuloConsensiMixin:
@@ -57,6 +57,39 @@ class SocioLoginForm(AuthenticationForm):
         super().__init__(*args, **kwargs)
         self.fields["username"].label = "Nome utente"
         self.fields["password"].label = "Password"
+
+
+class RichiestaCambioEmailForm(forms.Form):
+    nuova_email = forms.EmailField(label="Nuova email")
+    password_attuale = forms.CharField(
+        label="Password attuale",
+        strip=False,
+        widget=forms.PasswordInput,
+    )
+
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.user = user
+
+    def clean_nuova_email(self):
+        nuova_email = self.cleaned_data["nuova_email"].strip().lower()
+        if nuova_email.casefold() == self.user.email.casefold():
+            raise forms.ValidationError(
+                "La nuova email coincide con quella attuale."
+            )
+        if Socio.objects.filter(
+            user__email__iexact=nuova_email
+        ).exclude(user_id=self.user.pk).exists():
+            raise forms.ValidationError(
+                "Questa email è già utilizzata da un altro socio."
+            )
+        return nuova_email
+
+    def clean_password_attuale(self):
+        password = self.cleaned_data["password_attuale"]
+        if not self.user.check_password(password):
+            raise forms.ValidationError("La password attuale non è corretta.")
+        return password
 
 
 class ConsensoSocioForm(ModuloConsensiMixin, forms.Form):

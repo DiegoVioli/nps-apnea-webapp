@@ -242,6 +242,7 @@ class Socio(models.Model):
     ]
     stato = models.CharField(max_length=20, choices=STATO_SOCIO_CHOICES, default='PRE_ISCRITTO')
     data_iscrizione = models.DateField(auto_now_add=True)
+    email_modificata_il = models.DateTimeField(null=True, blank=True)
     scadenza_quota_sociale = models.DateField(null=True, blank=True)
     scadenza_certificato_medico = models.DateField(null=True, blank=True)
     brevetti = models.TextField(blank=True, help_text="Elenco brevetti conseguiti, separati da virgola")

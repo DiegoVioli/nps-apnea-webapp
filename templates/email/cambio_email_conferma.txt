@@ -1,0 +1,7 @@
+Hai richiesto di cambiare l'indirizzo email del tuo account NPS Apnea.
+
+Per confermare il nuovo indirizzo, apri questo link:
+{{ link }}
+
+Il link è valido per 24 ore. Fino alla conferma continuerai a usare l'indirizzo attuale per accedere e recuperare la password.
+Se non hai richiesto tu il cambio, ignora questo messaggio.

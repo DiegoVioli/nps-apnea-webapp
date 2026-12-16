@@ -10,14 +10,17 @@ from django.shortcuts import render, redirect
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.core.mail import EmailMessage
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -36,6 +39,7 @@ from .forms import (
     ConsensoSocioForm,
     IscrizioneGaraForm,
     RichiestaInformazioniForm,
+    RichiestaCambioEmailForm,
     RisultatoGaraForm,
     SocioRegistrationForm,
 )
@@ -58,6 +62,9 @@ from .models import (
 from .performance import prepara_storico_gare
 
 logger = logging.getLogger(__name__)
+
+EMAIL_CHANGE_TOKEN_SALT = "anagrafica.email-change"
+EMAIL_CHANGE_TOKEN_MAX_AGE = 60 * 60 * 24
 
 
 def _righe_saldi_da_incassare():
@@ -518,6 +525,179 @@ def consensi_socio(request):
             "documenti_configurati": documenti_consenso_configurati(),
             "is_primo_consenso": not socio.consensi.exists(),
             "mancanti": mancanti,
+        },
+    )
+
+
+@login_required
+def profilo_socio(request):
+    try:
+        socio = request.user.socio
+    except Socio.DoesNotExist:
+        return redirect("homepage")
+
+    if request.method == "POST":
+        form = RichiestaCambioEmailForm(
+            request.POST,
+            user=request.user,
+        )
+        if form.is_valid():
+            if not request.user.email:
+                form.add_error(
+                    None,
+                    "Non è presente un'email attuale a cui inviare l'avviso. "
+                    "Contatta la segreteria.",
+                )
+            else:
+                nuova_email = form.cleaned_data["nuova_email"]
+                email_attuale = request.user.email
+                data_cambio = (
+                    socio.email_modificata_il.isoformat()
+                    if socio.email_modificata_il
+                    else ""
+                )
+                token = signing.dumps(
+                    {
+                        "user_id": request.user.pk,
+                        "nuova_email": nuova_email,
+                        "email_attuale": email_attuale,
+                        "email_modificata_il": data_cambio,
+                    },
+                    salt=EMAIL_CHANGE_TOKEN_SALT,
+                )
+                link = request.build_absolute_uri(
+                    reverse(
+                        "conferma_cambio_email",
+                        kwargs={"token": token},
+                    )
+                )
+                email_conferma = EmailMessage(
+                    "Conferma il cambio email - NPS Apnea",
+                    render_to_string(
+                        "email/cambio_email_conferma.txt",
+                        {"link": link},
+                    ),
+                    settings.DEFAULT_FROM_EMAIL,
+                    [nuova_email],
+                )
+                if email_conferma.send(fail_silently=False) != 1:
+                    raise RuntimeError(
+                        "Il backend email non ha confermato l'invio."
+                    )
+
+                email_avviso = EmailMessage(
+                    "Richiesta di cambio email - NPS Apnea",
+                    render_to_string("email/cambio_email_avviso.txt"),
+                    settings.DEFAULT_FROM_EMAIL,
+                    [email_attuale],
+                )
+                if email_avviso.send(fail_silently=False) != 1:
+                    raise RuntimeError(
+                        "Il backend email non ha confermato l'invio."
+                    )
+
+                messages.success(
+                    request,
+                    "Abbiamo inviato un link di conferma alla nuova email. "
+                    "La tua email attuale resta valida fino alla conferma.",
+                )
+                return redirect("profilo")
+    else:
+        form = RichiestaCambioEmailForm(user=request.user)
+
+    return render(
+        request,
+        "profilo.html",
+        {
+            "form": form,
+            "socio": socio,
+        },
+    )
+
+
+def conferma_cambio_email(request, token):
+    try:
+        dati = signing.loads(
+            token,
+            salt=EMAIL_CHANGE_TOKEN_SALT,
+            max_age=EMAIL_CHANGE_TOKEN_MAX_AGE,
+        )
+    except signing.BadSignature:
+        return render(
+            request,
+            "profilo_email_conferma.html",
+            {"confermata": False},
+            status=400,
+        )
+
+    if not isinstance(dati, dict):
+        return render(
+            request,
+            "profilo_email_conferma.html",
+            {"confermata": False},
+            status=400,
+        )
+
+    user_id = dati.get("user_id")
+    nuova_email = dati.get("nuova_email")
+    email_attuale = dati.get("email_attuale")
+    data_cambio = dati.get("email_modificata_il")
+    if (
+        not isinstance(user_id, int)
+        or not isinstance(nuova_email, str)
+        or not isinstance(email_attuale, str)
+        or not isinstance(data_cambio, str)
+    ):
+        return render(
+            request,
+            "profilo_email_conferma.html",
+            {"confermata": False},
+            status=400,
+        )
+
+    user_model = get_user_model()
+    with transaction.atomic():
+        try:
+            user = user_model.objects.select_for_update().get(pk=user_id)
+            socio = Socio.objects.select_for_update().get(user=user)
+        except (user_model.DoesNotExist, Socio.DoesNotExist):
+            return render(
+                request,
+                "profilo_email_conferma.html",
+                {"confermata": False},
+                status=400,
+            )
+
+        data_cambio_corrente = (
+            socio.email_modificata_il.isoformat()
+            if socio.email_modificata_il
+            else ""
+        )
+        if (
+            user.email.casefold() != email_attuale.casefold()
+            or data_cambio_corrente != data_cambio
+            or Socio.objects.filter(
+                user__email__iexact=nuova_email
+            ).exclude(pk=socio.pk).exists()
+        ):
+            return render(
+                request,
+                "profilo_email_conferma.html",
+                {"confermata": False},
+                status=400,
+            )
+
+        user.email = nuova_email
+        user.save(update_fields=("email",))
+        socio.email_modificata_il = timezone.now()
+        socio.save(update_fields=("email_modificata_il",))
+
+    return render(
+        request,
+        "profilo_email_conferma.html",
+        {
+            "confermata": True,
+            "nuova_email": nuova_email,
         },
     )
 
