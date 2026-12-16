@@ -48,7 +48,7 @@
                     Per cambiarla inserisci il nuovo indirizzo e la password attuale.
                     L'email resterà invariata finché non confermerai il link ricevuto.
                 </p>
-                <form class="auth-form" method="post">
+                <form class="auth-form" method="post" autocomplete="off">
                     {% csrf_token %}
                     {% if form.non_field_errors %}
                         <div class="form-errors" role="alert">{{ form.non_field_errors }}</div>

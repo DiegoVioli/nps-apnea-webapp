@@ -664,6 +664,11 @@ class RecuperoPasswordTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].subject, "Recupero password NPS Apnea")
         self.assertIn("password-reset", mail.outbox[0].body)
+        reset_url = re.search(r"https?://[^\s]+", mail.outbox[0].body).group(0)
+        html_body, mimetype = mail.outbox[0].alternatives[0]
+        self.assertEqual(mimetype, "text/html")
+        self.assertIn("Reimposta password", html_body)
+        self.assertIn(f'href="{reset_url}"', html_body)
 
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",

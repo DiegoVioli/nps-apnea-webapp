@@ -60,11 +60,16 @@ class SocioLoginForm(AuthenticationForm):
 
 
 class RichiestaCambioEmailForm(forms.Form):
-    nuova_email = forms.EmailField(label="Nuova email")
+    nuova_email = forms.EmailField(
+        label="Nuova email",
+        widget=forms.EmailInput(attrs={"autocomplete": "email"}),
+    )
     password_attuale = forms.CharField(
         label="Password attuale",
         strip=False,
-        widget=forms.PasswordInput,
+        widget=forms.PasswordInput(
+            attrs={"autocomplete": "current-password"}
+        ),
     )
 
     def __init__(self, *args, user, **kwargs):

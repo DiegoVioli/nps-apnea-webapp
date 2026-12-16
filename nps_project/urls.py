@@ -139,6 +139,7 @@ urlpatterns = [
         auth_views.PasswordResetView.as_view(
             template_name='password_reset/form.html',
             email_template_name='password_reset/email.txt',
+            html_email_template_name='password_reset/email.html',
             subject_template_name='password_reset/subject.txt',
             success_url='/password-reset/confermata/',
         ),

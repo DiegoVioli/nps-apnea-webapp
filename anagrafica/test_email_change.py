@@ -57,6 +57,9 @@ class CambioEmailSocioTests(TestCase):
         self.assertContains(response, "attuale@example.test")
         self.assertContains(response, "Nuova email")
         self.assertContains(response, "Password attuale")
+        self.assertContains(response, 'autocomplete="off"')
+        self.assertContains(response, 'autocomplete="email"')
+        self.assertContains(response, 'autocomplete="current-password"')
 
     def test_email_is_updated_only_after_confirmation(self):
         response = self.richiedi_cambio()
@@ -76,6 +79,19 @@ class CambioEmailSocioTests(TestCase):
         self.socio.refresh_from_db()
         self.assertEqual(self.user.email, "nuova@example.test")
         self.assertIsNotNone(self.socio.email_modificata_il)
+
+    def test_change_confirmation_email_has_html_button_with_full_link(self):
+        self.richiedi_cambio()
+        email = mail.outbox[0]
+        match = re.search(r"https?://[^\s]+", email.body)
+
+        self.assertIsNotNone(match)
+        self.assertEqual(len(email.alternatives), 1)
+        html_body, mimetype = email.alternatives[0]
+        self.assertEqual(mimetype, "text/html")
+        self.assertIn("Conferma cambio email", html_body)
+        self.assertIn(f'href="{match.group(0)}"', html_body)
+        self.assertIn(f"\n{match.group(0)}\n", email.body)
 
     def test_confirmation_link_cannot_be_reused(self):
         self.richiedi_cambio()

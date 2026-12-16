@@ -15,7 +15,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core import signing
 from django.core.exceptions import PermissionDenied
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import Http404, HttpResponse
@@ -571,14 +571,22 @@ def profilo_socio(request):
                         kwargs={"token": token},
                     )
                 )
-                email_conferma = EmailMessage(
+                testo_conferma = render_to_string(
+                    "email/cambio_email_conferma.txt",
+                    {"link": link},
+                )
+                email_conferma = EmailMultiAlternatives(
                     "Conferma il cambio email - NPS Apnea",
-                    render_to_string(
-                        "email/cambio_email_conferma.txt",
-                        {"link": link},
-                    ),
+                    testo_conferma,
                     settings.DEFAULT_FROM_EMAIL,
                     [nuova_email],
+                )
+                email_conferma.attach_alternative(
+                    render_to_string(
+                        "email/cambio_email_conferma.html",
+                        {"link": link},
+                    ),
+                    "text/html",
                 )
                 if email_conferma.send(fail_silently=False) != 1:
                     raise RuntimeError(
