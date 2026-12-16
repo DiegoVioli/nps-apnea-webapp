@@ -1,9 +1,6 @@
-<!DOCTYPE html>
-<html lang="it">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>La tua area socio - NPS Apnea</title>
+{% extends "base.html" %}
+{% block title %}La tua area socio - NPS Apnea{% endblock %}
+{% block extra_head %}
     <style>
         :root {
             color-scheme: light;
@@ -91,6 +88,7 @@
             flex-wrap: wrap;
             gap: 16px;
         }
+        .dashboard-staff-links { margin-bottom: 20px; }
 
         .topbar-link {
             color: var(--teal-dark);
@@ -414,31 +412,9 @@
             .panel { padding: 18px; }
         }
     </style>
-</head>
-<body>
+{% endblock %}
+{% block content %}
     {% now "Y-m-d" as oggi %}
-    <header class="topbar">
-        <a class="brand" href="{% url 'dashboard' %}" aria-label="NPS Apnea, area socio">
-            <span class="brand-mark" aria-hidden="true">NPS</span>
-            <span>
-                NPS Apnea
-                <span class="brand-caption">Area socio</span>
-            </span>
-        </a>
-        <div class="topbar-actions">
-            {% if user.is_staff %}
-                <a class="topbar-link" href="{% url 'pagina_staff_certificati' %}">Certificati soci</a>
-                <a class="topbar-link" href="{% url 'saldi_da_incassare' %}">Saldi da incassare</a>
-                <a class="topbar-link" href="{% url 'admin:index' %}">Amministrazione</a>
-            {% endif %}
-            <a class="topbar-link" href="{% url 'profilo' %}">Profilo</a>
-        </div>
-        <form class="logout-form" action="{% url 'logout' %}" method="post">
-            {% csrf_token %}
-            <button class="logout-button" type="submit">Esci</button>
-        </form>
-    </header>
-
     <main class="page">
         {% for message in messages %}
             <p class="message message-{{ message.tags }}">{{ message }}</p>
@@ -1072,5 +1048,4 @@
 
         <p class="footer-note">Per aggiornare i tuoi dati o ricevere assistenza, contatta la segreteria NPS Apnea.</p>
     </main>
-</body>
-</html>
+{% endblock %}

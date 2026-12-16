@@ -1,0 +1,27 @@
+<header class="topbar site-header">
+    <a class="brand" href="{% url 'homepage' %}" aria-label="NPS Apnea, home">
+        <span class="brand-mark" aria-hidden="true">NPS</span>
+        <span>NPS Apnea</span>
+    </a>
+    <nav class="site-nav" aria-label="Navigazione principale">
+        {% if user.is_authenticated %}
+            <a class="topbar-link" href="{% url 'dashboard' %}">Area socio</a>
+            <a class="topbar-link" href="{% url 'profilo' %}">Profilo</a>
+            <form class="site-logout-form" action="{% url 'logout' %}" method="post">
+                {% csrf_token %}
+                <button class="site-logout-button" type="submit">Esci</button>
+            </form>
+            {% if user.is_staff %}
+                <div class="site-staff-links" aria-label="Navigazione staff">
+                    <a class="topbar-link" href="{% url 'pagina_staff_certificati' %}">Certificati soci</a>
+                    <a class="topbar-link" href="{% url 'saldi_da_incassare' %}">Saldi da incassare</a>
+                    <a class="topbar-link" href="{% url 'crediti_soci' %}">Crediti residui soci</a>
+                    <a class="topbar-link" href="{% url 'admin:index' %}">Amministrazione</a>
+                </div>
+            {% endif %}
+        {% else %}
+            <a class="topbar-link" href="{% url 'login' %}">Accedi</a>
+            <a class="topbar-link" href="{% url 'registrazione' %}">Diventa socio</a>
+        {% endif %}
+    </nav>
+</header>

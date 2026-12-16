@@ -1,10 +1,6 @@
-<!DOCTYPE html>
-<html lang="it">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Profilo | NPS Apnea</title>
-    {% include "includes/public_styles.html" %}
+{% extends "base.html" %}
+{% block title %}Profilo | NPS Apnea{% endblock %}
+{% block extra_head %}
     <style>
         .profile-success {
             margin: 0 0 16px;
@@ -15,19 +11,8 @@
             font-size: 13px;
         }
     </style>
-</head>
-<body>
-    <header class="topbar">
-        <a class="brand" href="{% url 'dashboard' %}" aria-label="NPS Apnea, area socio">
-            <span class="brand-mark" aria-hidden="true">NPS</span>
-            <span>
-                NPS Apnea
-                <span class="brand-caption">Area socio</span>
-            </span>
-        </a>
-        <a class="topbar-link" href="{% url 'dashboard' %}">Torna all'area socio</a>
-    </header>
-
+{% endblock %}
+{% block content %}
     <main class="page">
         <div class="auth-layout">
             <section class="auth-intro">
@@ -59,5 +44,4 @@
             </section>
         </div>
     </main>
-</body>
-</html>
+{% endblock %}

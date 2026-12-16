@@ -1,22 +1,6 @@
-<!DOCTYPE html>
-<html lang="it">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Conferma email | NPS Apnea</title>
-    {% include "includes/public_styles.html" %}
-</head>
-<body>
-    <header class="topbar">
-        <a class="brand" href="{% url 'homepage' %}" aria-label="NPS Apnea, home">
-            <span class="brand-mark" aria-hidden="true">NPS</span>
-            <span>
-                NPS Apnea
-                <span class="brand-caption">Area soci</span>
-            </span>
-        </a>
-    </header>
-
+{% extends "base.html" %}
+{% block title %}Conferma email | NPS Apnea{% endblock %}
+{% block content %}
     <main class="page">
         <div class="auth-layout">
             <section class="auth-card" aria-labelledby="email-result-title">
@@ -31,11 +15,7 @@
                     </p>
                     <p>Accedi al tuo profilo per richiedere un nuovo link.</p>
                 {% endif %}
-                <p class="auth-switch">
-                    <a class="text-link" href="{% url 'login' %}">Vai all'accesso</a>
-                </p>
             </section>
         </div>
     </main>
-</body>
-</html>
+{% endblock %}

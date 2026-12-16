@@ -868,16 +868,29 @@ class HomepageAttivitaTests(TestCase):
     def test_link_staff_visibile_solo_agli_utenti_staff(self):
         staff = User.objects.create_user(username="staff_home", is_staff=True)
         socio = User.objects.create_user(username="socio_home")
+        link_staff_names = (
+            "pagina_staff_certificati",
+            "saldi_da_incassare",
+            "crediti_soci",
+            "admin:index",
+        )
+
+        response_anonymous = self.client.get(reverse("homepage"))
+        for link_name in link_staff_names:
+            with self.subTest(user="anonymous", link=link_name):
+                self.assertNotContains(response_anonymous, reverse(link_name))
 
         self.client.force_login(staff)
         response_staff = self.client.get(reverse("homepage"))
-        self.assertContains(response_staff, reverse("pagina_staff_certificati"))
-        self.assertContains(response_staff, reverse("admin:index"))
+        for link_name in link_staff_names:
+            with self.subTest(user="staff", link=link_name):
+                self.assertContains(response_staff, reverse(link_name), count=1)
 
         self.client.force_login(socio)
         response_socio = self.client.get(reverse("homepage"))
-        self.assertNotContains(response_socio, reverse("pagina_staff_certificati"))
-        self.assertNotContains(response_socio, reverse("admin:index"))
+        for link_name in link_staff_names:
+            with self.subTest(user="member", link=link_name):
+                self.assertNotContains(response_socio, reverse(link_name))
 
 
 class RichiestaInformazioniTests(TestCase):
@@ -1555,6 +1568,11 @@ class DashboardTests(TestCase):
                     reverse("saldi_da_incassare"),
                     count=1,
                 )
+                self.assertContains(
+                    response,
+                    reverse("crediti_soci"),
+                    count=1,
+                )
                 self.assertContains(response, reverse("admin:index"), count=1)
             else:
                 self.assertNotContains(
@@ -1562,6 +1580,7 @@ class DashboardTests(TestCase):
                     reverse("pagina_staff_certificati"),
                 )
                 self.assertNotContains(response, reverse("saldi_da_incassare"))
+                self.assertNotContains(response, reverse("crediti_soci"))
                 self.assertNotContains(response, reverse("admin:index"))
 
     def test_dashboard_shows_member_status_and_activity_sections(self):

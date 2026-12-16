@@ -1,10 +1,6 @@
-<!DOCTYPE html>
-<html lang="it">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>NPS Apnea | Associazione sportiva</title>
-    {% include "includes/public_styles.html" %}
+{% extends "base.html" %}
+{% block title %}NPS Apnea | Associazione sportiva{% endblock %}
+{% block extra_head %}
     <style>
         .public-activities { margin-top: 30px; }
         .public-activity-grid {
@@ -40,35 +36,13 @@
             border: 1px dashed #cbd9e1;
             border-radius: 10px;
         }
-        .topbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
         @media (max-width: 720px) {
             .public-activity-grid { grid-template-columns: 1fr; }
             .topbar { flex-wrap: wrap; }
         }
     </style>
-</head>
-<body>
-    <header class="topbar">
-        <a class="brand" href="{% url 'homepage' %}" aria-label="NPS Apnea, home">
-            <span class="brand-mark" aria-hidden="true">NPS</span>
-            <span>
-                NPS Apnea
-                <span class="brand-caption">Associazione sportiva</span>
-            </span>
-        </a>
-        {% if user.is_authenticated %}
-            <div class="topbar-actions">
-            {% if user.is_staff %}
-                <a class="topbar-link" href="{% url 'pagina_staff_certificati' %}">Certificati soci</a>
-                <a class="topbar-link" href="{% url 'admin:index' %}">Amministrazione</a>
-            {% endif %}
-            <a class="topbar-link" href="{% url 'dashboard' %}">La tua area socio</a>
-            </div>
-        {% else %}
-            <a class="topbar-link" href="{% url 'login' %}">Area soci</a>
-        {% endif %}
-    </header>
-
+{% endblock %}
+{% block content %}
     <main class="page">
         <section class="welcome" aria-labelledby="welcome-title">
             <div class="welcome-content home-content">
@@ -80,22 +54,11 @@
                     <p class="welcome-copy">
                         Bentornato nella tua area personale. Consulta la tua iscrizione e le attività del club.
                     </p>
-                    <div class="home-actions">
-                        <a class="button-link" href="{% url 'dashboard' %}">Vai alla tua area socio</a>
-                        <form class="logout-form" action="{% url 'logout' %}" method="post">
-                            {% csrf_token %}
-                            <button class="logout-button" type="submit">Esci</button>
-                        </form>
-                    </div>
                 {% else %}
                     <h1 id="welcome-title">Il mondo del silenzio ti aspetta.</h1>
                     <p class="welcome-copy">
                         Scopri NPS Apnea, unisciti alla nostra comunità e vivi il mare con passione e sicurezza.
                     </p>
-                    <div class="home-actions">
-                        <a class="button-link" href="{% url 'registrazione' %}">Diventa socio</a>
-                        <a class="button-secondary" href="{% url 'login' %}">Accedi all’area soci</a>
-                    </div>
                 {% endif %}
             </div>
         </section>
@@ -173,5 +136,4 @@
         </section>
         <p class="footer-note">Un’associazione, tante avventure sott’acqua.</p>
     </main>
-</body>
-</html>
+{% endblock %}
