@@ -25,9 +25,19 @@
         }
         .public-activity-card h3 { margin-bottom: 8px; }
         .public-activity-card p { margin-bottom: 6px; color: var(--muted); }
-        .public-activity-card p:last-child { margin-bottom: 0; }
-        .public-activity-card .public-price { color: var(--ink); font-weight: 700; }
-        .public-schedule { margin: 8px 0 0; padding-left: 20px; color: var(--muted); }
+        .activity-data {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 16px;
+            margin: 10px 0;
+        }
+        .activity-data-item {
+            min-width: 0;
+        }
+        .activity-data-item strong {
+            color: var(--ink);
+        }
+        .activity-description { margin-top: 10px; }
         .public-empty {
             margin: 0;
             padding: 14px;
@@ -72,14 +82,19 @@
                         {% for edizione in corsi_disponibili %}
                             <article class="public-activity-card">
                                 <h3>{{ edizione.corso.nome }}</h3>
+                                <div class="activity-data">
+                                    <span class="activity-data-item">
+                                        <strong>Periodo:</strong>
+                                        {{ edizione.data_inizio|date:"d/m/Y" }}–{{ edizione.data_fine|date:"d/m/Y" }}
+                                    </span>
+                                    <span class="activity-data-item"><strong>Quando:</strong> —</span>
+                                    <span class="activity-data-item">
+                                        <strong>Prezzo:</strong> €{{ edizione.prezzo|floatformat:2 }}
+                                    </span>
+                                </div>
                                 {% if edizione.corso.descrizione %}
-                                    <p>{{ edizione.corso.descrizione }}</p>
+                                    <p class="activity-description">{{ edizione.corso.descrizione }}</p>
                                 {% endif %}
-                                <p>
-                                    Dal {{ edizione.data_inizio|date:"d/m/Y" }}
-                                    al {{ edizione.data_fine|date:"d/m/Y" }}
-                                </p>
-                                <p class="public-price">Prezzo: €{{ edizione.prezzo|floatformat:2 }}</p>
                                 <a class="button-link" href="{% url 'richiesta_informazioni' 'corso' edizione.pk %}">
                                     Chiedi maggiori informazioni
                                 </a>
@@ -96,26 +111,34 @@
                         {% for offerta in offerte_in_evidenza %}
                             <article class="public-activity-card">
                                 <h3>{{ offerta.pacchetto.nome }}</h3>
-                                <p>{{ offerta.stagione }}</p>
+                                <div class="activity-data">
+                                    <span class="activity-data-item">
+                                        <strong>Periodo ({{ offerta.stagione }}):</strong>
+                                        {{ offerta.data_inizio|date:"d/m/Y" }}–{{ offerta.data_fine|date:"d/m/Y" }}
+                                    </span>
+                                    <span class="activity-data-item">
+                                        <strong>Quando:</strong>
+                                        {% with turni=offerta.pacchetto.turni.all %}
+                                            {% if turni %}
+                                                {% for turno in turni %}
+                                                    {{ turno.get_giorno_display }} {{ turno.orario_inizio|time:"H:i" }}–{{ turno.orario_fine|time:"H:i" }}{% if not forloop.last %}, {% endif %}
+                                                {% endfor %}
+                                            {% else %}
+                                                —
+                                            {% endif %}
+                                        {% endwith %}
+                                    </span>
+                                    <span class="activity-data-item">
+                                        {% if offerta.mostra_prezzo_in_homepage %}
+                                            <strong>Prezzo:</strong> €{{ offerta.prezzo|floatformat:2 }}
+                                        {% else %}
+                                            <strong>Prezzo:</strong> —
+                                        {% endif %}
+                                    </span>
+                                </div>
                                 {% if offerta.pacchetto.descrizione %}
-                                    <p>{{ offerta.pacchetto.descrizione }}</p>
+                                    <p class="activity-description">{{ offerta.pacchetto.descrizione }}</p>
                                 {% endif %}
-                                <p>
-                                    Dal {{ offerta.data_inizio|date:"d/m/Y" }}
-                                    al {{ offerta.data_fine|date:"d/m/Y" }}
-                                </p>
-                                {% if offerta.mostra_prezzo_in_homepage %}
-                                    <p class="public-price">Prezzo: €{{ offerta.prezzo|floatformat:2 }}</p>
-                                {% endif %}
-                                {% with turni=offerta.pacchetto.turni.all %}
-                                    {% if turni %}
-                                        <ul class="public-schedule">
-                                            {% for turno in turni %}
-                                                <li>{{ turno.get_giorno_display }}, {{ turno.orario_inizio|time:"H:i" }}–{{ turno.orario_fine|time:"H:i" }}</li>
-                                            {% endfor %}
-                                        </ul>
-                                    {% endif %}
-                                {% endwith %}
                                 <a class="button-link" href="{% url 'richiesta_informazioni' 'allenamento' offerta.pk %}">
                                     Chiedi maggiori informazioni
                                 </a>
@@ -128,12 +151,6 @@
             </div>
             </section>
 
-        <section class="home-card">
-            <p>
-                La tua area personale raccoglie in un unico posto le informazioni sulla tua iscrizione,
-                il certificato medico e le attività disponibili.
-            </p>
-        </section>
         <p class="footer-note">Un’associazione, tante avventure sott’acqua.</p>
     </main>
 {% endblock %}

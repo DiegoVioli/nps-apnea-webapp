@@ -793,7 +793,7 @@ class HomepageOfferteTest(TestCase):
         self.assertContains(response, '2028/2029')
         self.assertNotContains(response, '2026/2027')
         self.assertNotContains(response, '2029/2030')
-        self.assertEqual(response.content.decode().count('Prezzo: €120,00'), 1)
+        self.assertEqual(response.content.decode().count('€120,00'), 1)
 
 
 class HomepageAttivitaTests(TestCase):
